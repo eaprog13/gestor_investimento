@@ -62,7 +62,14 @@ alter table public.assets add column if not exists price_provider text check (pr
 alter table public.assets add column if not exists price_symbol text;
 alter table public.assets add column if not exists purpose text check (purpose in ('emergency_fund', 'savings'));
 
-create index if not exists assets_category_idx on public.assets (category);
+-- Índices revistos em 2026-11-06, a partir das queries reais dos
+-- repositórios (src/adapters/supabase/*):
+--   - nenhuma query filtra nem ordena por "category" (a alocação por
+--     categoria é calculada em memória) — o índice só pesava nas escritas;
+--   - listar()/listarOpcoes() fazem sempre "is_archived = false order by
+--     name": índice parcial só com os ativos não arquivados, já ordenado.
+drop index if exists public.assets_category_idx;
+create index if not exists assets_ativos_nome_idx on public.assets (name) where not is_archived;
 
 -- ── Transações ─────────────────────────────────────────────────────────
 -- Uma linha do livro-razão. Append-only por natureza: editar só para
@@ -83,9 +90,21 @@ create table if not exists public.transactions (
   updated_at  timestamptz not null default now()
 );
 
+-- (asset_id, date): suporta a FK (cascade ao apagar um ativo), o embed
+-- "transactions(*)" por ativo e o filtro por ativo do livro-razão, já
+-- ordenado por data. (date): "recentes" (order by date desc limit N) e o
+-- livro-razão sem filtros / com intervalo de datas.
 create index if not exists transactions_asset_date_idx on public.transactions (asset_id, date);
 create index if not exists transactions_date_idx on public.transactions (date);
-create index if not exists transactions_type_idx on public.transactions (type);
+-- O filtro por tipo do livro-razão é sempre "type = X order by date desc":
+-- um índice só em "type" (7 valores possíveis) quase nunca era escolhido e
+-- obrigava a ordenar à parte — o composto filtra e devolve já ordenado.
+drop index if exists public.transactions_type_idx;
+create index if not exists transactions_type_date_idx on public.transactions (type, date);
+-- A pesquisa por texto nas notas ("ilike '%q%'") não usa índices B-tree.
+-- Com o volume de uma app familiar, a leitura sequencial é mais rápida do
+-- que manter um índice GIN/pg_trgm — revisitar só se o livro-razão passar
+-- das dezenas de milhares de linhas (ver Bloco 10 de relatorio_saude_bd.sql).
 
 -- ── Marcações de valorização ───────────────────────────────────────────
 -- Marcação manual e periódica do valor de mercado de um ativo, independente

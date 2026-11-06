@@ -69,8 +69,20 @@ export type NewTransaction = {
   notes?: string;
 };
 
+export type Paginacao = {
+  /** 1 = primeira página. */
+  pagina: number;
+  porPagina: number;
+};
+
+export type PaginaTransacoes = {
+  itens: TransactionWithAsset[];
+  /** Total de movimentos que cumprem os filtros (todas as páginas). */
+  total: number;
+};
+
 export interface RepositorioTransacao {
-  listar(filtros?: TransactionFilters): Promise<TransactionWithAsset[]>;
+  listar(filtros: TransactionFilters, paginacao: Paginacao): Promise<PaginaTransacoes>;
   obterPorId(id: string): Promise<TransactionWithAsset | null>;
   recentes(limit: number): Promise<TransactionWithAsset[]>;
   criar(dados: NewTransaction): Promise<Transaction>;

@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { Plus } from "lucide-react";
+import { redirect } from "next/navigation";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { getTransactions, getAssetOptions } from "@/lib/data";
 import { formatCurrency, formatDate, formatTransactionType } from "@/lib/format";
 import { TRANSACTION_TYPES } from "@/lib/validation";
@@ -13,26 +14,71 @@ type SearchParams = {
   from?: string;
   to?: string;
   q?: string;
+  page?: string;
 };
+
+const FILTROS = ["assetId", "type", "from", "to", "q"] as const;
+const PARAMETROS = [...FILTROS, "page"] as const;
+
+/**
+ * Um parâmetro repetido no URL (?q=a&q=b) chega como array, não string —
+ * o tipo não o diz, e um ".trim()" mais abaixo rebentava a página. Fica
+ * só o primeiro valor de cada um.
+ */
+function normalizar(bruto: Record<string, string | string[] | undefined>): SearchParams {
+  const params: SearchParams = {};
+  for (const chave of PARAMETROS) {
+    const valor = bruto[chave];
+    const texto = Array.isArray(valor) ? valor[0] : valor;
+    if (texto) params[chave] = texto;
+  }
+  return params;
+}
+
+/** URL de uma página do livro-razão, mantendo os filtros atuais. */
+function urlPagina(params: SearchParams, pagina: number): string {
+  const query = new URLSearchParams();
+  for (const chave of FILTROS) {
+    const valor = params[chave];
+    if (valor) query.set(chave, valor);
+  }
+  if (pagina > 1) query.set("page", String(pagina));
+  const texto = query.toString();
+  return texto ? `/transactions?${texto}` : "/transactions";
+}
+
+function tipoValido(valor: string | undefined): TransactionType | undefined {
+  return TRANSACTION_TYPES.find((tipo) => tipo === valor);
+}
 
 export default async function TransactionsPage({
   searchParams,
 }: {
-  searchParams: Promise<SearchParams>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const params = await searchParams;
-  const [transactions, assetOptions] = await Promise.all([
-    getTransactions({
-      assetId: params.assetId,
-      type: (params.type as TransactionType) || undefined,
-      from: params.from,
-      to: params.to,
-      q: params.q,
-    }),
+  const params = normalizar(await searchParams);
+  const paginaPedida = Number.parseInt(params.page ?? "1", 10);
+  const [resultado, assetOptions] = await Promise.all([
+    getTransactions(
+      {
+        assetId: params.assetId,
+        type: tipoValido(params.type),
+        from: params.from,
+        to: params.to,
+        q: params.q,
+      },
+      Number.isNaN(paginaPedida) ? 1 : paginaPedida
+    ),
     getAssetOptions(),
   ]);
+  const { itens: transactions, total: totalMovimentos, pagina, totalPaginas } = resultado;
+
+  // Página para lá da última (link antigo, ou filtros que encolheram a
+  // lista): salta para a última que existe, em vez de uma tabela vazia.
+  if (pagina > totalPaginas) redirect(urlPagina(params, totalPaginas));
 
   const total = transactions.reduce((sum, tx) => sum + tx.amount, 0);
+  const temFiltros = FILTROS.some((chave) => Boolean(params[chave]));
 
   return (
     <div className="flex flex-col gap-6">
@@ -129,7 +175,7 @@ export default async function TransactionsPage({
         >
           Filtrar
         </button>
-        {Object.values(params).some(Boolean) ? (
+        {temFiltros ? (
           <Link href="/transactions" className="text-sm text-[var(--series-1)] hover:underline">
             Limpar
           </Link>
@@ -174,8 +220,13 @@ export default async function TransactionsPage({
           {transactions.length > 0 ? (
             <tfoot>
               <tr className="border-t border-[var(--border)] font-medium text-[var(--text-primary)]">
+                {/* Com várias páginas, o total é só o desta página: somar
+                    todos os filtrados exigiria trazer todas as linhas (e o
+                    Supabase corta as respostas nas 1000). */}
                 <td colSpan={3} className="px-4 py-2.5 text-right">
-                  Total ({transactions.length})
+                  {totalPaginas > 1
+                    ? `Total desta página (${transactions.length} de ${totalMovimentos})`
+                    : `Total (${transactions.length})`}
                 </td>
                 <td className="px-4 py-2.5 text-right tabular-nums">{formatCurrency(total)}</td>
                 <td />
@@ -184,6 +235,36 @@ export default async function TransactionsPage({
           ) : null}
         </table>
       </div>
+
+      {totalPaginas > 1 ? (
+        <nav aria-label="Paginação do livro-razão" className="flex items-center justify-between gap-3 text-sm">
+          {pagina > 1 ? (
+            <Link
+              href={urlPagina(params, pagina - 1)}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-3 py-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface)] hover:text-[var(--text-primary)]"
+            >
+              <ChevronLeft size={16} aria-hidden />
+              Anterior
+            </Link>
+          ) : (
+            <span />
+          )}
+          <span className="text-[var(--text-muted)] tabular-nums">
+            Página {pagina} de {totalPaginas}
+          </span>
+          {pagina < totalPaginas ? (
+            <Link
+              href={urlPagina(params, pagina + 1)}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-3 py-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface)] hover:text-[var(--text-primary)]"
+            >
+              Seguinte
+              <ChevronRight size={16} aria-hidden />
+            </Link>
+          ) : (
+            <span />
+          )}
+        </nav>
+      ) : null}
     </div>
   );
 }

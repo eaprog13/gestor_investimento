@@ -36,6 +36,21 @@ function Card({
 }
 
 export default async function DashboardPage() {
+  // Arranca já, em paralelo com getDashboardData: as duas partilham a
+  // mesma leitura de ativos e as mesmas cotações (React.cache, ver
+  // src/lib/data.ts), por isso correr em paralelo não duplica queries —
+  // só deixa de esperar pela inflação (BPstat) depois de tudo o resto.
+  // O .catch fica ligado de imediato para uma falha nunca ficar como
+  // rejeição por tratar, mesmo quando a página sai mais cedo (sem ativos,
+  // ou BD em baixo). A API do BPstat já nunca lança (ver
+  // bpstatInflationProvider.ts) — isto só apanha uma falha genuína a ler os
+  // ativos, que não deve derrubar o resto do dashboard por causa de um
+  // cartão só.
+  const poderDeCompraPromessa = getPoderDeCompra().catch((erro) => {
+    console.error("[dashboard] falha a calcular o poder de compra:", erro);
+    return { ativos: [], taxaAnualInflacao: null, dataUltimoIndice: null };
+  });
+
   let data;
   try {
     data = await getDashboardData();
@@ -72,16 +87,7 @@ export default async function DashboardPage() {
 
   const { kpis, trends, context, bestPerformer } = data;
 
-  let poderDeCompra;
-  try {
-    poderDeCompra = await getPoderDeCompra();
-  } catch (erro) {
-    // A API do BPstat já nunca lança (ver bpstatInflationProvider.ts) —
-    // isto só apanha uma falha genuína a ler os ativos, que não deve
-    // derrubar o resto do dashboard por causa de um cartão só.
-    console.error("[dashboard] falha a calcular o poder de compra:", erro);
-    poderDeCompra = { ativos: [], taxaAnualInflacao: null, dataUltimoIndice: null };
-  }
+  const poderDeCompra = await poderDeCompraPromessa;
 
   return (
     <div className="flex flex-col gap-6">

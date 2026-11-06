@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cache } from "react";
 import { obterContentor } from "@/composition/container";
 import type { PriceProvider, TransactionType } from "@/core/types";
 import {
@@ -48,6 +49,27 @@ function toLedger(
   };
 }
 
+// ── Deduplicação por pedido (React.cache) ──────────────────────────────
+// O dashboard chama getDashboardData e getPoderDeCompra no mesmo render, e
+// cada um lia a lista completa de ativos (com TODAS as transações e
+// valorizações embutidas — a query mais pesada da app) e pedia de novo a
+// cotação de cada ativo. A cotação em si vinha da cache de 24h do fetch,
+// mas o limitador de rajada (httpQuoteProvider.ts) espera 1.5–2.2s ANTES
+// do fetch, por isso cada ativo com cotação somava esse atraso duas vezes.
+// React.cache partilha o resultado dentro do mesmo pedido e só dentro dele
+// (pedidos diferentes nunca partilham dados — ver "Reusing data with
+// React.cache" em node_modules/next/dist/docs/01-app/01-getting-started/06-fetching-data.md).
+const listarAtivosDoPedido = cache((incluirArquivados: boolean) =>
+  obterContentor().ativos.listar({ incluirArquivados })
+);
+
+const obterPrecoDoPedido = cache((provider: PriceProvider, symbol: string, currency: string) =>
+  obterContentor().cotacoes.obterPreco(provider, symbol, currency)
+);
+
+/** Ativos cuja valorização automática de hoje já foi gravada neste pedido. */
+const valorizacoesGravadasNoPedido = cache(() => new Set<string>());
+
 /**
  * Cotação ao vivo de um ativo, se tiver fornecedor configurado (ver
  * src/adapters/quotes/httpQuoteProvider.ts) — null para ativos sem
@@ -61,7 +83,7 @@ async function obterPrecoAoVivo(asset: {
   currency: string;
 }): Promise<number | null> {
   if (!asset.priceProvider || !asset.priceSymbol) return null;
-  return obterContentor().cotacoes.obterPreco(asset.priceProvider, asset.priceSymbol, asset.currency);
+  return obterPrecoDoPedido(asset.priceProvider, asset.priceSymbol, asset.currency);
 }
 
 /** Preço × unidades detidas até `asOf` — null se não houver cotação. */
@@ -92,6 +114,11 @@ async function sincronizarValorizacaoAutomatica(
   if (liveValue === null) return;
   const hoje = chaveDia(new Date());
   if (asset.valuations.some((v) => chaveDia(v.date) === hoje)) return;
+  // A lista de ativos partilhada no pedido não vê a gravação feita por
+  // outra chamada no mesmo render — sem isto, o mesmo upsert ia duas vezes.
+  const gravadas = valorizacoesGravadasNoPedido();
+  if (gravadas.has(asset.id)) return;
+  gravadas.add(asset.id);
 
   try {
     await obterContentor().valorizacoes.criarOuAtualizar({
@@ -141,7 +168,7 @@ function ehUuid(valor: string): boolean {
 }
 
 export async function getAssets(options: { includeArchived?: boolean } = {}) {
-  const assets = await obterContentor().ativos.listar({ incluirArquivados: options.includeArchived });
+  const assets = await listarAtivosDoPedido(options.includeArchived ?? false);
   const asOf = new Date();
 
   return Promise.all(
@@ -183,8 +210,51 @@ export type TransactionFilters = {
   q?: string;
 };
 
-export async function getTransactions(filters: TransactionFilters = {}) {
-  return obterContentor().transacoes.listar(filters);
+/** Movimentos por página no livro-razão. */
+export const TRANSACOES_POR_PAGINA = 50;
+
+const REGEX_DATA = /^\d{4}-\d{2}-\d{2}$/;
+
+// Limites para valores vindos do URL: um "?page=" enorme passava do
+// inteiro seguro do JS e o offset virava notação científica (o PostgREST
+// recusava e a página rebentava); um "?q=" de milhares de caracteres dava
+// trabalho inútil ao Postgres num "ilike". Nenhum uso real chega perto.
+const PAGINA_MAXIMA = 100_000;
+const PESQUISA_MAX_CARACTERES = 200;
+
+function dataValida(valor: string | undefined): string | undefined {
+  if (!valor || !REGEX_DATA.test(valor)) return undefined;
+  return Number.isNaN(new Date(valor).getTime()) ? undefined : valor;
+}
+
+/**
+ * Os filtros vêm diretamente do URL (?assetId=...&from=...) — um valor
+ * malformado rebentava a página: "assetId" que não é UUID dava um erro do
+ * Postgres, uma data inválida um RangeError em toISOString(). Valores
+ * inválidos são ignorados (como se o filtro não existisse).
+ */
+function filtrosValidos(filters: TransactionFilters): TransactionFilters {
+  const q = filters.q?.trim().slice(0, PESQUISA_MAX_CARACTERES);
+  return {
+    assetId: filters.assetId && ehUuid(filters.assetId) ? filters.assetId : undefined,
+    type: filters.type,
+    from: dataValida(filters.from),
+    to: dataValida(filters.to),
+    q: q ? q : undefined,
+  };
+}
+
+export async function getTransactions(filters: TransactionFilters = {}, pagina = 1) {
+  const paginaValida = Number.isSafeInteger(pagina) && pagina >= 1 ? Math.min(pagina, PAGINA_MAXIMA) : 1;
+  const resultado = await obterContentor().transacoes.listar(filtrosValidos(filters), {
+    pagina: paginaValida,
+    porPagina: TRANSACOES_POR_PAGINA,
+  });
+  return {
+    ...resultado,
+    pagina: paginaValida,
+    totalPaginas: Math.max(1, Math.ceil(resultado.total / TRANSACOES_POR_PAGINA)),
+  };
 }
 
 export async function getTransaction(id: string) {
@@ -197,8 +267,12 @@ export async function getRecentTransactions(limit = 8) {
 }
 
 export async function getDashboardData() {
-  const dependencias = obterContentor();
-  const assets = await dependencias.ativos.listar({ incluirArquivados: false });
+  // As transações recentes não dependem da lista de ativos — em paralelo,
+  // em vez de esperar uma pela outra.
+  const [assets, recentTransactions] = await Promise.all([
+    listarAtivosDoPedido(false),
+    getRecentTransactions(8),
+  ]);
   const asOf = new Date();
 
   const ledgers = await Promise.all(
@@ -221,7 +295,6 @@ export async function getDashboardData() {
     performance.map((row) => ({ category: row.category, currentValue: row.currentValue }))
   );
   const timeSeries = computePortfolioTimeSeries(ledgers);
-  const recentTransactions = await getRecentTransactions(8);
 
   // Sparklines dos KpiCard: só a forma da tendência, por isso os valores de
   // "ganho" aqui ignoram o rendimento (dividendos/juros) que só entra no
@@ -321,7 +394,7 @@ export async function getPoderDeCompra(): Promise<PoderDeCompraResultado> {
   const asOf = new Date();
 
   const [assets, serieIndice] = await Promise.all([
-    dependencias.ativos.listar({ incluirArquivados: false }),
+    listarAtivosDoPedido(false),
     dependencias.inflacao.obterSerieIndice(),
   ]);
 
