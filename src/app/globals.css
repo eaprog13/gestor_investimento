@@ -92,6 +92,30 @@
   --delta-bad: #e66767;
 }
 
+/* O Tailwind v4 deixou de pôr "cursor: pointer" nos botões (o preflight usa
+ * o cursor por omissão do browser) — sem isto, o hamburguer, o "Sair", os
+ * botões dos formulários e os <select> pareciam não clicáveis. Regra global
+ * para não ter de repetir "cursor-pointer" em cada componente; os botões
+ * desativados (ex: durante o envio) mostram que não aceitam clique. */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  summary,
+  label[for],
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  input[type="submit"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+}
+
 body {
   background: var(--background);
   color: var(--text-primary);

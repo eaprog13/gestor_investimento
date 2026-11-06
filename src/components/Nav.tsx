@@ -44,7 +44,13 @@ export function Nav({ userName }: { userName: string }) {
       <div className="mx-auto grid max-w-6xl grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 py-3 sm:px-6">
         {/* Nome completo só a partir de "md" — abaixo disso quebrava em 2
             linhas e empurrava a altura do cabeçalho (ver Logo.tsx). */}
-        <Link href="/dashboard" className="justify-self-start">
+        {/* O logo leva à página inicial ("/", que reencaminha para o
+            dashboard) — padrão que qualquer utilizador espera. */}
+        <Link
+          href="/"
+          aria-label="Gestor de Investimento — página inicial"
+          className="justify-self-start rounded-md transition-opacity hover:opacity-80"
+        >
           <Logo />
         </Link>
 
