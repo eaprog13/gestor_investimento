@@ -22,7 +22,18 @@
 
 # misc
 .DS_Store
+
+# chaves, certificados e credenciais — nunca no git
 *.pem
+*.key
+id_rsa*
+id_ed25519*
+*.p12
+*.pfx
+*.crt
+.npmrc
+.pypirc
+.pgpass
 
 # debug
 npm-debug.log*

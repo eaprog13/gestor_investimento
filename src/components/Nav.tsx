@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import { LayoutDashboard, Wallet, Receipt, Users, Menu, X } from "lucide-react";
 import { LogoutButton } from "@/components/LogoutButton";
@@ -16,6 +16,24 @@ const LINKS = [
 
 function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/**
+ * Traço por baixo do link enquanto a página dele carrega — confirma o
+ * clique logo, antes ainda de o esqueleto (loading.tsx) chegar. Tamanho
+ * fixo e sempre presente (só muda a opacidade), para não mexer no layout.
+ * Ver node_modules/next/dist/docs/01-app/03-api-reference/04-functions/use-link-status.md.
+ */
+function IndicadorPendente() {
+  const { pending } = useLinkStatus();
+  return (
+    <span
+      aria-hidden
+      className={`pointer-events-none absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-[var(--series-1)] transition-opacity duration-150 ${
+        pending ? "animate-pulse opacity-100" : "opacity-0"
+      }`}
+    />
+  );
 }
 
 export function Nav({ userName }: { userName: string }) {
@@ -62,7 +80,7 @@ export function Nav({ userName }: { userName: string }) {
                 key={href}
                 href={href}
                 aria-current={active ? "page" : undefined}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-all duration-200 ease-out active:scale-[0.97] ${
+                className={`relative inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-all duration-200 ease-out active:scale-[0.97] ${
                   active
                     ? "bg-[var(--series-1)]/10 font-medium text-[var(--series-1)]"
                     : "text-[var(--text-secondary)] hover:bg-[var(--background)] hover:text-[var(--text-primary)]"
@@ -70,6 +88,7 @@ export function Nav({ userName }: { userName: string }) {
               >
                 <Icon size={16} aria-hidden />
                 {label}
+                <IndicadorPendente />
               </Link>
             );
           })}
@@ -106,7 +125,7 @@ export function Nav({ userName }: { userName: string }) {
                 key={href}
                 href={href}
                 aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-2 rounded-md px-3 py-2.5 text-sm transition-colors ${
+                className={`relative flex items-center gap-2 rounded-md px-3 py-2.5 text-sm transition-colors ${
                   active
                     ? "bg-[var(--series-1)]/10 font-medium text-[var(--series-1)]"
                     : "text-[var(--text-secondary)] hover:bg-[var(--background)] hover:text-[var(--text-primary)]"
@@ -114,6 +133,7 @@ export function Nav({ userName }: { userName: string }) {
               >
                 <Icon size={16} aria-hidden />
                 {label}
+                <IndicadorPendente />
               </Link>
             );
           })}

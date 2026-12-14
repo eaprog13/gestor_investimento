@@ -67,6 +67,21 @@ export function netQuantity(transactions: TxLite[], asOf: Date = new Date()): nu
   }, 0);
 }
 
+/**
+ * Valor de mercado (preço × unidades detidas) — null sem cotação, ou quando
+ * as unidades dão negativas: mais vendidas do que compradas (uma venda
+ * registada sem a compra, ou uma compra sem quantidade preenchida). Um
+ * valor negativo não existe; antes, entrava no valor atual e nos totais do
+ * dashboard e a gravação automática da valorização de hoje falhava na
+ * restrição "value >= 0" da base de dados. Com null, o ativo usa a última
+ * valorização manual, como quando não há cotação.
+ */
+export function marketValue(price: number | null | undefined, transactions: TxLite[], asOf: Date = new Date()): number | null {
+  if (price == null) return null;
+  const quantity = netQuantity(transactions, asOf);
+  return quantity < 0 ? null : price * quantity;
+}
+
 /** Soma de DIVIDEND + INTEREST, até (inclusive) `asOf`. */
 export function incomeReceived(transactions: TxLite[], asOf: Date = new Date()): number {
   return upTo(transactions, asOf).reduce(
@@ -224,8 +239,7 @@ export function computeYtd(assets: AssetLedger[], asOf: Date = new Date()): YtdR
   let ativosSemValorFinal = 0;
 
   for (const asset of assets) {
-    const liveValue =
-      asset.livePrice != null ? asset.livePrice * netQuantity(asset.transactions, asOf) : null;
+    const liveValue = marketValue(asset.livePrice, asset.transactions, asOf);
     const vEnd = liveValue ?? latestValue(asset.snapshots, asOf);
 
     if (vEnd === null) {
@@ -350,8 +364,7 @@ export function computeAssetPerformance(
 ): AssetPerformanceRow[] {
   return assets
     .map((asset) => {
-      const liveValue =
-        asset.livePrice != null ? asset.livePrice * netQuantity(asset.transactions, asOf) : null;
+      const liveValue = marketValue(asset.livePrice, asset.transactions, asOf);
       return {
         id: asset.id,
         name: asset.name,

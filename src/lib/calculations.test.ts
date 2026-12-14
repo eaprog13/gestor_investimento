@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   netInvested,
   netQuantity,
+  marketValue,
   incomeReceived,
   computeAssetFinancials,
   computeYtd,
@@ -39,6 +40,43 @@ describe("incomeReceived", () => {
   it("soma só DIVIDEND + INTEREST", () => {
     const txs = [tx({ type: "DIVIDEND", amount: 10 }), tx({ type: "INTEREST", amount: 5 }), tx({ type: "BUY", amount: 100 })];
     expect(incomeReceived(txs)).toBe(15);
+  });
+});
+
+describe("marketValue", () => {
+  it("preço × unidades detidas", () => {
+    const txs = [tx({ type: "BUY", quantity: 10 }), tx({ type: "SELL", quantity: 4 })];
+    expect(marketValue(2.5, txs)).toBe(15);
+  });
+
+  it("sem cotação, não há valor de mercado", () => {
+    expect(marketValue(null, [tx({ type: "BUY", quantity: 10 })])).toBeNull();
+  });
+
+  it("tudo vendido vale 0 (não null)", () => {
+    const txs = [tx({ type: "BUY", quantity: 5 }), tx({ type: "SELL", quantity: 5 })];
+    expect(marketValue(100, txs)).toBe(0);
+  });
+
+  // Caso real: valor negativo gravado na valorização automática batia na
+  // restrição "value >= 0" e entrava negativo nos totais do dashboard.
+  it("mais vendido do que comprado (ex.: compra sem quantidade) dá null, nunca negativo", () => {
+    const txs = [tx({ type: "BUY", quantity: null }), tx({ type: "SELL", quantity: 3 })];
+    expect(marketValue(100, txs)).toBeNull();
+  });
+
+  it("com unidades negativas, os totais usam a valorização manual em vez de um valor negativo", () => {
+    const ativo: AssetLedger = {
+      id: "a",
+      name: "ETF",
+      category: "ETF",
+      currency: "EUR",
+      transactions: [tx({ type: "BUY", quantity: null, amount: 100 }), tx({ type: "SELL", quantity: 3, amount: 10 })],
+      snapshots: [{ date: new Date("2026-01-02"), value: 120 }],
+      livePrice: 50,
+    };
+    const [linha] = computeAssetPerformance([ativo], new Date("2026-02-01"));
+    expect(linha?.currentValue).toBe(120);
   });
 });
 

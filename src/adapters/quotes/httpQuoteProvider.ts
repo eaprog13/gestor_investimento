@@ -61,6 +61,31 @@ const aguardarVezAlphaVantage = criarLimitadorDeRajada(2_200);
 // da CoinGecko (ver README) em vez de tentar afinar isto às cegas.
 const aguardarVezCoinGecko = criarLimitadorDeRajada(1_500);
 
+// ── Cotações em memória (por instância do servidor) ────────────────────
+// O limitador acima espera ANTES do fetch — e não há forma de saber de
+// antemão se o fetch vai sair da cache de 24h. Resultado: cada abertura do
+// dashboard ou dos ativos esperava ~2s por ativo com cotação, mesmo com
+// todas as cotações já em cache, e a navegação parecia presa. Guardar aqui
+// o preço já obtido salta a espera e o fetch nos pedidos seguintes.
+// Uma cotação falhada (símbolo errado, limite da API) também fica guardada,
+// mas por pouco tempo: não volta a custar ~2s em cada página, e ao fim de
+// alguns minutos tenta-se de novo.
+const VALIDADE_COTACAO_MS = 60 * 60 * 1000; // 1 h (a cache do fetch dura 24 h)
+const VALIDADE_SEM_COTACAO_MS = 5 * 60 * 1000; // 5 min
+const LIMITE_COTACOES_EM_MEMORIA = 500;
+
+const cotacoesEmMemoria = new Map<string, { preco: Promise<number | null>; expiraEm: number }>();
+
+/** Não deixa o Map crescer sem fim (símbolos que deixaram de ser usados). */
+function arrumarCotacoesEmMemoria() {
+  if (cotacoesEmMemoria.size < LIMITE_COTACOES_EM_MEMORIA) return;
+  const agora = Date.now();
+  for (const [chave, entrada] of cotacoesEmMemoria) {
+    if (entrada.expiraEm <= agora) cotacoesEmMemoria.delete(chave);
+  }
+  if (cotacoesEmMemoria.size >= LIMITE_COTACOES_EM_MEMORIA) cotacoesEmMemoria.clear();
+}
+
 async function obterPrecoCoinGecko(symbol: string, currency: string): Promise<number | null> {
   await aguardarVezCoinGecko();
 
@@ -135,6 +160,24 @@ async function obterPrecoAlphaVantage(symbol: string): Promise<number | null> {
  */
 export class RepositorioCotacoesHttp implements RepositorioCotacoes {
   async obterPreco(provider: PriceProvider, symbol: string, currency: string): Promise<number | null> {
+    const chave = `${provider}|${symbol}|${currency}`;
+    const guardada = cotacoesEmMemoria.get(chave);
+    if (guardada && guardada.expiraEm > Date.now()) return guardada.preco;
+
+    // pedirPreco nunca rejeita (ver abaixo), por isso o .then não deixa
+    // nenhuma rejeição por tratar.
+    const preco = this.pedirPreco(provider, symbol, currency);
+    // Guarda já a promessa (e não só o valor): dois pedidos ao mesmo
+    // tempo para o mesmo ativo partilham a mesma espera e o mesmo fetch.
+    arrumarCotacoesEmMemoria();
+    cotacoesEmMemoria.set(chave, { preco, expiraEm: Date.now() + VALIDADE_SEM_COTACAO_MS });
+    preco.then((valor) => {
+      if (valor !== null) cotacoesEmMemoria.set(chave, { preco, expiraEm: Date.now() + VALIDADE_COTACAO_MS });
+    });
+    return preco;
+  }
+
+  private async pedirPreco(provider: PriceProvider, symbol: string, currency: string): Promise<number | null> {
     try {
       if (provider === "coingecko") return await obterPrecoCoinGecko(symbol, currency);
       if (provider === "alphavantage") return await obterPrecoAlphaVantage(symbol);

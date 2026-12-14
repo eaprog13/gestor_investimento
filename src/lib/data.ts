@@ -11,6 +11,7 @@ import {
   computePortfolioTotals,
   computeTrendContext,
   computeYtd,
+  marketValue,
   netInvested,
   netQuantity,
   type AssetLedger,
@@ -87,9 +88,23 @@ async function obterPrecoAoVivo(asset: {
 }
 
 /** Preço × unidades detidas até `asOf` — null se não houver cotação. */
-function valorAoVivo(price: number | null, transactions: TxLite[], asOf: Date): number | null {
-  if (price === null) return null;
-  return price * netQuantity(transactions, asOf);
+function valorAoVivo(
+  asset: { name: string; transactions: TxLite[] },
+  price: number | null,
+  asOf: Date
+): number | null {
+  const valor = marketValue(price, asset.transactions, asOf);
+  // Unidades negativas = transações incoerentes (ver marketValue): avisa
+  // quem olha para os logs, em vez de a gravação automática falhar na
+  // restrição da base de dados sem dizer porquê.
+  if (price !== null && valor === null) {
+    console.warn(
+      `[quotes] "${asset.name}" tem mais unidades vendidas do que compradas ` +
+        `(${netQuantity(asset.transactions, asOf)}) — confirma as quantidades das transações. ` +
+        "Até lá, usa a última valorização manual."
+    );
+  }
+  return valor;
 }
 
 /** Chave de dia (yyyy-mm-dd, em UTC) — usada para comparar/gravar "hoje" de forma determinística, sem depender do fuso horário do servidor. */
@@ -134,6 +149,7 @@ async function sincronizarValorizacaoAutomatica(
 
 type AtivoComCotacao = {
   id: string;
+  name: string;
   priceProvider: PriceProvider | null;
   priceSymbol: string | null;
   currency: string;
@@ -147,7 +163,7 @@ async function precoEValorAoVivo(
   asOf: Date
 ): Promise<{ livePrice: number | null; liveValue: number | null }> {
   const livePrice = await obterPrecoAoVivo(asset);
-  const liveValue = valorAoVivo(livePrice, asset.transactions, asOf);
+  const liveValue = valorAoVivo(asset, livePrice, asOf);
   await sincronizarValorizacaoAutomatica(asset, liveValue);
   return { livePrice, liveValue };
 }
