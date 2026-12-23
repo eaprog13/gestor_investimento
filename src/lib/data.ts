@@ -7,21 +7,30 @@ import {
   computeAssetFinancials,
   computeAssetPerformance,
   computeAllocation,
+  computeConcentration,
+  computeDrawdown,
   computePortfolioTimeSeries,
   computePortfolioTotals,
+  computeRealGain,
+  computeReserves,
+  computeTrailingIncome,
   computeTrendContext,
+  computeXirr,
   computeYtd,
   marketValue,
-  netInvested,
   netQuantity,
   type AssetLedger,
+  type RealGain,
   type TimeSeriesPoint,
+  TX_META,
   type TxLite,
 } from "@/lib/calculations";
+import { getSession } from "@/lib/auth/session";
 import { formatTrendContext } from "@/lib/format";
 import {
   calcularPoderDeCompra,
   estimarErosaoPeriodica,
+  indiceMedioInvestido,
   indiceNaData,
   taxaAnualAtual,
   type PeriodoInflacao,
@@ -298,19 +307,19 @@ export async function getDashboardData() {
     })
   );
 
-  // "Total investido" é sempre a soma real de TODOS os ativos — ao
+  const performance = computeAssetPerformance(ledgers, asOf);
+  // "Total investido" é o custo do que se detém em TODOS os ativos — ao
   // contrário de totalValue/sinceInceptionGain (computePortfolioTotals),
   // não depende de sabermos o valor atual de cada um.
-  const totalInvested = ledgers.reduce((sum, a) => sum + netInvested(a.transactions, asOf), 0);
-  const performance = computeAssetPerformance(ledgers, asOf);
+  const totalInvested = performance.reduce((sum, row) => sum + row.costBasis, 0);
   const totals = computePortfolioTotals(performance);
-  const { totalValue, sinceInceptionGain, sinceInceptionGainPercent, totalIncome, ativosSemValor } = totals;
+  const { totalValue, sinceInceptionGain, sinceInceptionGainPercent, ativosSemValor } = totals;
 
   const ytd = computeYtd(ledgers, asOf);
   const allocation = computeAllocation(
     performance.map((row) => ({ category: row.category, currentValue: row.currentValue }))
   );
-  const timeSeries = computePortfolioTimeSeries(ledgers);
+  const timeSeries = computePortfolioTimeSeries(ledgers, asOf);
 
   // Sparklines dos KpiCard: só a forma da tendência, por isso os valores de
   // "ganho" aqui ignoram o rendimento (dividendos/juros) que só entra no
@@ -319,12 +328,13 @@ export async function getDashboardData() {
   const ytdSeries = timeSeries.filter((p) => new Date(p.date).getFullYear() === asOf.getFullYear());
   const asGainSeries = (series: TimeSeriesPoint[]) => series.map((p) => ({ date: p.date, value: p.value - p.invested }));
 
-  const topPerformers = performance.filter((r) => r.unrealizedPLPercent !== null).slice(0, 3);
-  const bestPerformer = topPerformers[0] ?? null;
-  const bestPerformerAsset = bestPerformer ? assets.find((a) => a.id === bestPerformer.id) : undefined;
-  const bestPerformerSparkline = bestPerformerAsset
-    ? [...bestPerformerAsset.valuations].sort((a, b) => a.date.getTime() - b.date.getTime()).map((v) => v.value)
-    : undefined;
+  // Já vem ordenado por P/L %. Só ganhos de um lado e só perdas do outro:
+  // com poucos ativos, o mesmo aparecia em "Melhores" e em "Piores".
+  const topPerformers = performance.filter((r) => (r.unrealizedPLPercent ?? 0) > 0).slice(0, 3);
+  const bottomPerformers = performance.filter((r) => (r.unrealizedPLPercent ?? 0) < 0).slice(-3).reverse();
+
+  const finalidades = new Map(assets.map((asset) => [asset.id, asset.purpose]));
+  const reserves = computeReserves(performance.map((row) => ({ ...row, purpose: finalidades.get(row.id) ?? null })));
 
   return {
     kpis: {
@@ -334,9 +344,20 @@ export async function getDashboardData() {
       sinceInceptionGainPercent,
       ytdGainAmount: ytd.gainAmount,
       ytdGainPercent: ytd.gainPercent,
-      ytdIncome: ytd.income,
-      totalIncome,
+      unrealizedPL: totals.unrealizedPL,
+      realizedPL: totals.realizedPL,
+      totalIncome: totals.totalIncome,
+      xirr: computeXirr(ledgers, asOf),
     },
+    health: {
+      trailingIncome: computeTrailingIncome(ledgers, asOf),
+      concentration: computeConcentration(performance),
+      drawdown: computeDrawdown(ledgers, timeSeries, asOf),
+      reserves,
+    },
+    // Os totais somam os montantes tal como estão, sem câmbio: a UI avisa
+    // quando há ativos noutra moeda.
+    outrasMoedas: [...new Set(assets.map((asset) => asset.currency))].filter((moeda) => moeda !== "EUR").sort(),
     // Ativos sem valor atual conhecido (sem cotação ao vivo bem-sucedida
     // nem valorização manual) — computePortfolioTotals/computeYtd
     // deixam-nos de fora de totalValue/sinceInceptionGain/ytdGain em vez
@@ -350,26 +371,37 @@ export async function getDashboardData() {
       totalInvested: timeSeries.map((p) => p.invested),
       sinceInceptionGain: timeSeries.map((p) => p.value - p.invested),
       ytdGain: ytdSeries.map((p) => p.value - p.invested),
-      bestPerformer: bestPerformerSparkline,
     },
     context: {
       totalValue: formatTrendContext(computeTrendContext(timeSeries)),
       sinceInceptionGain: formatTrendContext(computeTrendContext(asGainSeries(timeSeries))),
       ytdGain: formatTrendContext(computeTrendContext(asGainSeries(ytdSeries), 2)),
     },
-    bestPerformer,
     allocation,
     timeSeries,
     performance,
     topPerformers,
-    bottomPerformers: performance
-      .filter((r) => r.unrealizedPLPercent !== null)
-      .slice(-3)
-      .reverse(),
+    bottomPerformers,
     recentTransactions,
     hasAssets: assets.length > 0,
   };
 }
+
+/**
+ * Perfil de quem está autenticado (cor de destaque, modo claro/escuro).
+ * null também se a leitura falhar: é só aparência, e corre no layout — não
+ * pode deitar abaixo a app inteira.
+ */
+export const getCurrentProfile = cache(async () => {
+  const session = await getSession();
+  if (!session) return null;
+  try {
+    return await obterContentor().perfis.obterPorId(session.sub);
+  } catch (erro) {
+    console.error("[perfil] falha a ler as preferências:", erro);
+    return null;
+  }
+});
 
 export async function getUsers() {
   return obterContentor().perfis.listar();
@@ -394,6 +426,8 @@ export type PoderDeCompraAtivo = {
 
 export type PoderDeCompraResultado = {
   ativos: PoderDeCompraAtivo[];
+  /** Ganho do portefólio inteiro acima da inflação, em euros de hoje — null sem índice de preços ou sem valores. */
+  ganhoReal: RealGain | null;
   taxaAnualInflacao: number | null;
   dataUltimoIndice: Date | null;
 };
@@ -417,9 +451,11 @@ export async function getPoderDeCompra(): Promise<PoderDeCompraResultado> {
   const taxaAnual = taxaAnualAtual(serieIndice);
   const indiceAtual = indiceNaData(serieIndice, asOf);
 
+  const ledgers: AssetLedger[] = [];
   const ativos = await Promise.all(
     assets.map(async (asset): Promise<PoderDeCompraAtivo> => {
-      const { liveValue } = await precoEValorAoVivo(asset, asOf);
+      const { livePrice, liveValue } = await precoEValorAoVivo(asset, asOf);
+      ledgers.push(toLedger(asset, livePrice));
       const financials = computeAssetFinancials(asset.transactions, asset.valuations, asOf, liveValue);
 
       // Sem nenhuma valorização/cotação, o valor "atual" mais honesto que
@@ -427,16 +463,18 @@ export async function getPoderDeCompra(): Promise<PoderDeCompraResultado> {
       // registado) — isto é o próprio ponto do KPI: mesmo "parado", a
       // inflação já corroeu poder de compra, e é exatamente isso que se
       // quer mostrar em vez de esconder o ativo por falta de valorização.
-      const valorAtualEstimado = financials.currentValue ?? financials.netInvested;
+      const valorAtualEstimado = financials.currentValue ?? financials.costBasis;
 
-      const primeiraTransacao = asset.transactions.reduce<Date | null>(
-        (maisAntiga, tx) => (maisAntiga === null || tx.date.getTime() < maisAntiga.getTime() ? tx.date : maisAntiga),
-        null
+      // Cada compra/depósito conta a inflação desde a SUA data: usar a do
+      // primeiro movimento para o total cobrava anos de inflação a um
+      // reforço feito no mês passado.
+      const indiceNoInvestimento = indiceMedioInvestido(
+        serieIndice,
+        asset.transactions.filter((tx) => TX_META[tx.type].costBasis === 1 && tx.date.getTime() <= asOf.getTime())
       );
-      const indiceNoInvestimento = primeiraTransacao ? indiceNaData(serieIndice, primeiraTransacao) : null;
 
       const poderDeCompra = calcularPoderDeCompra({
-        valorInvestido: financials.netInvested,
+        valorInvestido: financials.costBasis,
         valorAtual: valorAtualEstimado,
         indiceNoInvestimento,
         indiceAtual,
@@ -458,7 +496,7 @@ export async function getPoderDeCompra(): Promise<PoderDeCompraResultado> {
         category: asset.category,
         purpose: asset.purpose,
         currency: asset.currency,
-        valorInvestido: financials.netInvested,
+        valorInvestido: financials.costBasis,
         valorAtual: financials.currentValue,
         origemValorAtual: financials.currentValue !== null ? "valorizado" : "estimado",
         poderDeCompra,
@@ -469,6 +507,7 @@ export async function getPoderDeCompra(): Promise<PoderDeCompraResultado> {
 
   return {
     ativos,
+    ganhoReal: computeRealGain(ledgers, (data) => indiceNaData(serieIndice, data), asOf),
     taxaAnualInflacao: taxaAnual,
     dataUltimoIndice: serieIndice.length > 0 ? serieIndice[serieIndice.length - 1]!.date : null,
   };

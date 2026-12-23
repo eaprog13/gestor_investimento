@@ -101,4 +101,5 @@ export interface RepositorioPerfil {
   obterPorId(id: string): Promise<Profile | null>;
   obterPorEmail(email: string): Promise<Profile | null>;
   atualizar(id: string, dados: { name: string }): Promise<Profile>;
+  atualizarAparencia(id: string, dados: { theme?: string; colorScheme?: string }): Promise<Profile>;
 }

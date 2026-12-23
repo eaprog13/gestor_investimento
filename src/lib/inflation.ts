@@ -27,6 +27,27 @@ export function indiceNaData(serie: PontoIndiceInflacao[], data: Date): number |
 }
 
 /**
+ * Índice "médio" a que o dinheiro entrou: a média harmónica dos índices de
+ * cada entrada, pesada pelo montante — dá exatamente o mesmo que trazer
+ * cada entrada para euros de hoje e somar. null sem entradas, ou sem
+ * índice para a data de alguma.
+ */
+export function indiceMedioInvestido(
+  serie: PontoIndiceInflacao[],
+  entradas: { date: Date; amount: number }[]
+): number | null {
+  let total = 0;
+  let deflacionado = 0;
+  for (const entrada of entradas) {
+    const indice = indiceNaData(serie, entrada.date);
+    if (!indice) return null;
+    total += entrada.amount;
+    deflacionado += entrada.amount / indice;
+  }
+  return deflacionado > 0 ? total / deflacionado : null;
+}
+
+/**
  * Taxa de inflação homóloga atual (variação do índice nos últimos ~12
  * meses) — não é uma série à parte pedida à API, é o próprio índice
  * desfasado de um ano (confirmado bater certo com a taxa oficial

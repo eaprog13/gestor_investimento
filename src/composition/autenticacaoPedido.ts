@@ -12,7 +12,7 @@ const PREFIXO_LIMITES = "gestor-investimento";
 export async function autenticacaoDoPedido(): Promise<FornecedorAutenticacao> {
   const armazem = await cookies();
   return criarAutenticacao({
-    ler: (nome) => armazem.get(nome)?.value,
+    lerTodos: () => armazem.getAll().map(({ name, value }) => ({ nome: name, valor: value })),
     escrever: (nome, valor, opcoes) => {
       try {
         armazem.set({ name: nome, value: valor, ...opcoes });

@@ -112,15 +112,147 @@ export function latestValue(snapshots: SnapshotLite[], asOf: Date = new Date()):
     .value;
 }
 
-export type AssetFinancials = {
+/**
+ * Efeito de um movimento no VALOR do ativo (não no capital investido):
+ * compras e depósitos somam, vendas e levantamentos subtraem. Uma comissão
+ * conta para o custo mas não fica no ativo; dividendos e juros são
+ * rendimento, contado à parte.
+ */
+function flowIntoValue(tx: TxLite): number {
+  if (tx.type === "BUY" || tx.type === "DEPOSIT") return tx.amount;
+  if (tx.type === "SELL" || tx.type === "WITHDRAWAL") return -tx.amount;
+  return 0;
+}
+
+/** Soma de flowIntoValue em ]after, until]. */
+function valueFlowBetween(transactions: TxLite[], after: Date, until: Date): number {
+  return transactions
+    .filter((tx) => tx.date.getTime() > after.getTime() && tx.date.getTime() <= until.getTime())
+    .reduce((sum, tx) => sum + flowIntoValue(tx), 0);
+}
+
+/**
+ * Última valorização até `asOf`, mais o que entrou/saiu DEPOIS dela. Sem
+ * isto, reforçar 500 € um ativo avaliado no mês passado aparecia como uma
+ * perda de 500 € (o investido subia, o valor não) até à valorização
+ * seguinte. Movimentos do próprio dia da valorização contam como já
+ * incluídos nela. null sem nenhuma valorização.
+ */
+export function manualValue(
+  transactions: TxLite[],
+  snapshots: SnapshotLite[],
+  asOf: Date = new Date()
+): number | null {
+  const candidates = upTo(snapshots, asOf);
+  if (candidates.length === 0) return null;
+  const last = candidates.reduce((a, b) => (b.date.getTime() > a.date.getTime() ? b : a));
+  return Math.max(0, last.value + valueFlowBetween(transactions, last.date, asOf));
+}
+
+export type CostBasis = {
+  /** Custo do que ainda se detém (nunca negativo). */
+  costBasis: number;
+  /** Ganho (ou perda) já fechado por vendas/levantamentos. */
+  realizedPL: number;
+  /** Tudo o que alguma vez entrou no ativo (compras, depósitos, comissões). */
+  grossInvested: number;
+};
+
+/**
+ * Que parte do ativo saiu numa venda/levantamento SEM quantidades: o valor
+ * recebido a dividir pelo valor do ativo imediatamente antes, estimado pela
+ * valorização mais próxima da data. null sem nenhuma valorização.
+ */
+function estimateSoldFraction(tx: TxLite, transactions: TxLite[], snapshots: SnapshotLite[]): number | null {
+  const time = tx.date.getTime();
+  let best: { distance: number; valueBefore: number } | null = null;
+
+  for (const snapshot of snapshots) {
+    const distance = Math.abs(snapshot.date.getTime() - time);
+    if (best && distance >= best.distance) continue;
+    const valueBefore =
+      snapshot.date.getTime() < time
+        ? snapshot.value + valueFlowBetween(transactions, snapshot.date, tx.date) + tx.amount
+        : snapshot.value - valueFlowBetween(transactions, tx.date, snapshot.date) + tx.amount;
+    if (valueBefore > 0) best = { distance, valueBefore };
+  }
+
+  return best ? Math.min(1, tx.amount / best.valueBefore) : null;
+}
+
+/**
+ * Custo médio ponderado: cada venda leva consigo a parte proporcional do
+ * custo, e a diferença para o valor recebido é ganho REALIZADO. Antes, o
+ * valor da venda era subtraído por inteiro ao investido — comprar 1000 €,
+ * vender 900 € e ficar com 600 € mostrava "+500%" sobre os 100 € que
+ * sobravam (e um investido negativo quando se vendia com lucro).
+ *
+ * Parte vendida, por ordem de preferência: quantidades; valorização mais
+ * próxima (estimateSoldFraction); ou, sem nada disso, recupera-se primeiro
+ * o custo e só o excedente é ganho.
+ *
+ * Mantém sempre: netInvested = costBasis − realizedPL.
+ */
+export function computeCostBasis(
+  transactions: TxLite[],
+  snapshots: SnapshotLite[] = [],
+  asOf: Date = new Date()
+): CostBasis {
+  // No mesmo dia, entradas antes de saídas: não se vende o que não se tem.
+  const ordered = upTo(transactions, asOf).sort(
+    (a, b) => a.date.getTime() - b.date.getTime() || TX_META[b.type].costBasis - TX_META[a.type].costBasis
+  );
+  const known = upTo(snapshots, asOf);
+
+  let costBasis = 0;
+  let realizedPL = 0;
+  let grossInvested = 0;
+  let units = 0;
+  let unitsReliable = true;
+
+  for (const tx of ordered) {
+    const effect = TX_META[tx.type].costBasis;
+    if (effect === 0) continue;
+
+    if (effect === 1) {
+      costBasis += tx.amount;
+      grossInvested += tx.amount;
+      if (tx.type === "BUY") {
+        if (tx.quantity == null) unitsReliable = false;
+        else units += tx.quantity;
+      }
+      continue;
+    }
+
+    let removed: number;
+    if (tx.type === "SELL" && tx.quantity != null && unitsReliable && units > 0) {
+      removed = costBasis * Math.min(1, tx.quantity / units);
+      units = Math.max(0, units - tx.quantity);
+    } else {
+      if (tx.type === "SELL") unitsReliable = false;
+      const fraction = estimateSoldFraction(tx, transactions, known);
+      removed = fraction === null ? Math.min(costBasis, tx.amount) : costBasis * fraction;
+    }
+    costBasis -= removed;
+    realizedPL += tx.amount - removed;
+  }
+
+  return { costBasis, realizedPL, grossInvested };
+}
+
+export type AssetFinancials = CostBasis & {
+  /** Entradas menos saídas de capital (pode ser negativo depois de vender com lucro) — para mostrar, usar costBasis. */
   netInvested: number;
   currentValue: number | null;
   /** De onde veio `currentValue`: cotação ao vivo (API), última valorização manual, ou null (nenhuma das duas). */
   currentValueSource: "live" | "manual" | null;
+  /** Valor atual − custo do que ainda se detém. */
   unrealizedPL: number | null;
   unrealizedPLPercent: number | null;
   incomeReceived: number;
+  /** Não realizado + realizado + rendimento. */
   totalReturn: number | null;
+  /** Sobre tudo o que foi investido (grossInvested). */
   totalReturnPercent: number | null;
 };
 
@@ -140,20 +272,23 @@ export function computeAssetFinancials(
   liveValue: number | null = null
 ): AssetFinancials {
   const invested = netInvested(transactions, asOf);
-  const manualValue = latestValue(snapshots, asOf);
-  const currentValue = liveValue ?? manualValue;
+  const cost = computeCostBasis(transactions, snapshots, asOf);
+  const manual = manualValue(transactions, snapshots, asOf);
+  const currentValue = liveValue ?? manual;
   const currentValueSource: AssetFinancials["currentValueSource"] =
-    liveValue !== null ? "live" : manualValue !== null ? "manual" : null;
+    liveValue !== null ? "live" : manual !== null ? "manual" : null;
   const income = incomeReceived(transactions, asOf);
 
-  const unrealizedPL = currentValue === null ? null : currentValue - invested;
+  const unrealizedPL = currentValue === null ? null : currentValue - cost.costBasis;
+  // Menos de um cêntimo de custo é resíduo de arredondamento, não uma base.
   const unrealizedPLPercent =
-    unrealizedPL === null || invested === 0 ? null : unrealizedPL / invested;
-  const totalReturn = unrealizedPL === null ? null : unrealizedPL + income;
+    unrealizedPL === null || cost.costBasis < 0.01 ? null : unrealizedPL / cost.costBasis;
+  const totalReturn = unrealizedPL === null ? null : unrealizedPL + cost.realizedPL + income;
   const totalReturnPercent =
-    totalReturn === null || invested === 0 ? null : totalReturn / invested;
+    totalReturn === null || cost.grossInvested === 0 ? null : totalReturn / cost.grossInvested;
 
   return {
+    ...cost,
     netInvested: invested,
     currentValue,
     currentValueSource,
@@ -176,6 +311,23 @@ export type AssetLedger = {
   livePrice?: number | null;
 };
 
+/** Valor de um ativo a uma data: cotação ao vivo, senão valorização manual, senão null. */
+function currentAssetValue(asset: AssetLedger, asOf: Date): number | null {
+  return marketValue(asset.livePrice, asset.transactions, asOf) ?? manualValue(asset.transactions, asset.snapshots, asOf);
+}
+
+/** Denominador do Modified Dietz: capital inicial + fluxos × fração do período que faltava. */
+function averageCapitalInvested(startValue: number, flows: TxLite[], start: Date, end: Date): number {
+  const firstFlow = Math.min(...flows.map((tx) => tx.date.getTime()));
+  const from = startValue > 0 || flows.length === 0 ? start.getTime() : firstFlow;
+  const length = end.getTime() - from;
+  if (length <= 0) return startValue;
+  return flows.reduce(
+    (sum, tx) => sum + tx.amount * TX_META[tx.type].costBasis * ((end.getTime() - tx.date.getTime()) / length),
+    startValue
+  );
+}
+
 export type YtdResult = {
   year: number;
   startValue: number;
@@ -195,7 +347,7 @@ export type YtdResult = {
 /**
  * Ganho YTD do portefólio (soma dos ativos com valor final conhecido):
  *   Ganho € = (V_end − V_start − netFlowYTD) + incomeYTD
- *   Ganho % = Ganho € ÷ V_start
+ *   Ganho % = Ganho € ÷ capital médio investido no período (Modified Dietz)
  *
  * V_start de cada ativo, individualmente, é o último snapshot antes do
  * início do ano — ou, na ausência de um (ex.: ativo novo este ano, ou só
@@ -224,8 +376,11 @@ export type YtdResult = {
  * continuar a bater certo — misturar âmbitos diferentes dava o mesmo tipo
  * de erro, só que mais difícil de detetar.
  *
- * É uma aproximação money-weighted simples (não XIRR/TWR), deliberadamente
- * simples dado o requisito de "stack o mais simples possível".
+ * A percentagem divide pelo capital MÉDIO do período (Modified Dietz):
+ * V_start + cada reforço/levantamento pesado pela fração do período em que
+ * esteve investido. Dividir só por V_start dava +100% a quem ganhava 1000 €
+ * num ano em que começou com 1000 € e reforçou 9000 €. Numa carteira que
+ * só começou este ano, o período conta desde o primeiro movimento.
  */
 export function computeYtd(assets: AssetLedger[], asOf: Date = new Date()): YtdResult {
   const year = asOf.getFullYear();
@@ -237,25 +392,30 @@ export function computeYtd(assets: AssetLedger[], asOf: Date = new Date()): YtdR
   let netFlow = 0;
   let income = 0;
   let ativosSemValorFinal = 0;
+  const flows: TxLite[] = [];
 
   for (const asset of assets) {
-    const liveValue = marketValue(asset.livePrice, asset.transactions, asOf);
-    const vEnd = liveValue ?? latestValue(asset.snapshots, asOf);
+    const vEnd = currentAssetValue(asset, asOf);
 
     if (vEnd === null) {
       ativosSemValorFinal += 1;
       continue;
     }
 
-    const vStart = latestValue(asset.snapshots, dayBeforeYearStart);
+    const vStart = manualValue(asset.transactions, asset.snapshots, dayBeforeYearStart);
     startValue += vStart ?? netInvested(asset.transactions, dayBeforeYearStart);
     endValue += vEnd;
     netFlow += netFlowBetween(asset.transactions, yearStart, asOf);
     income += incomeBetween(asset.transactions, yearStart, asOf);
+    for (const tx of asset.transactions) {
+      const time = tx.date.getTime();
+      if (TX_META[tx.type].costBasis !== 0 && time >= yearStart.getTime() && time <= asOf.getTime()) flows.push(tx);
+    }
   }
 
   const gainAmount = endValue - startValue - netFlow + income;
-  const gainPercent = startValue > 0 ? gainAmount / startValue : null;
+  const averageCapital = averageCapitalInvested(startValue, flows, yearStart, asOf);
+  const gainPercent = averageCapital > 0 ? gainAmount / averageCapital : null;
 
   return { year, startValue, endValue, netFlow, income, gainAmount, gainPercent, ativosSemValorFinal };
 }
@@ -312,7 +472,7 @@ export function computeTrendContext(
   const average = windowPoints.reduce((sum, p) => sum + p.value, 0) / windowPoints.length;
   if (average === 0) return null;
 
-  const percentVsAverage = (last.value - average) / average;
+  const percentVsAverage = (last.value - average) / Math.abs(average);
   const direction = percentVsAverage > 0.001 ? "up" : percentVsAverage < -0.001 ? "down" : "flat";
 
   return { direction, percentVsAverage, windowMonths };
@@ -321,33 +481,52 @@ export function computeTrendContext(
 export type TimeSeriesPoint = { date: string; value: number; invested: number };
 
 /**
- * Série temporal do valor do portefólio: para cada data em que pelo menos
- * um ativo tem um snapshot, soma-se o último valor conhecido (forward-fill)
- * de cada ativo nessa data, e o capital investido acumulado até essa data
- * (linha de referência). A diferença entre as duas mostra a P/L não
- * realizada ao longo do tempo.
+ * Série temporal do valor do portefólio: em cada data com pelo menos uma
+ * valorização, soma-se o valor de cada ativo (última valorização +
+ * movimentos posteriores, ver manualValue) e o custo do que se detinha.
+ * A diferença entre as duas linhas é a P/L não realizada.
+ *
+ * Um ativo que só começou a ser avaliado mais tarde entra ao custo até lá
+ * (antes valia 0 € mas contava como investido: parecia uma perda). Um que
+ * nunca foi avaliado fica de fora das duas linhas, como nos totais.
+ *
+ * Com `asOf`, o último ponto é o valor de agora (cotação ao vivo incluída),
+ * para o gráfico acabar no mesmo número que os cartões mostram.
  */
-export function computePortfolioTimeSeries(assets: AssetLedger[]): TimeSeriesPoint[] {
+export function computePortfolioTimeSeries(assets: AssetLedger[], asOf?: Date): TimeSeriesPoint[] {
+  const valued = assets.filter(
+    (asset) => asset.snapshots.length > 0 || (asOf !== undefined && currentAssetValue(asset, asOf) !== null)
+  );
+
   const allDates = new Set<number>();
-  for (const asset of assets) {
+  for (const asset of valued) {
     for (const snapshot of asset.snapshots) {
-      allDates.add(snapshot.date.getTime());
+      if (!asOf || snapshot.date.getTime() <= asOf.getTime()) allDates.add(snapshot.date.getTime());
     }
   }
 
-  const sortedDates = Array.from(allDates)
-    .sort((a, b) => a - b)
-    .map((t) => new Date(t));
-
-  return sortedDates.map((date) => {
+  const pointAt = (date: Date, live: boolean): TimeSeriesPoint => {
     let value = 0;
     let invested = 0;
-    for (const asset of assets) {
-      value += latestValue(asset.snapshots, date) ?? 0;
-      invested += netInvested(asset.transactions, date);
+    for (const asset of valued) {
+      const { costBasis } = computeCostBasis(asset.transactions, asset.snapshots, date);
+      const known = live ? currentAssetValue(asset, date) : manualValue(asset.transactions, asset.snapshots, date);
+      value += known ?? costBasis;
+      invested += costBasis;
     }
     return { date: date.toISOString().slice(0, 10), value, invested };
-  });
+  };
+
+  const points = Array.from(allDates)
+    .sort((a, b) => a - b)
+    .map((time) => pointAt(new Date(time), false));
+
+  if (asOf && valued.length > 0) {
+    const now = pointAt(asOf, true);
+    if (points[points.length - 1]?.date === now.date) points.pop();
+    points.push(now);
+  }
+  return points;
 }
 
 export type AssetPerformanceRow = AssetFinancials & {
@@ -383,9 +562,13 @@ export function computeAssetPerformance(
 export type PortfolioTotals = {
   /** Soma do valor atual só dos ativos com valor conhecido (cotação ao vivo ou valorização manual). */
   totalValue: number;
-  /** Cost basis só dos ativos com valor conhecido — âmbito igual ao de totalValue, para o ganho ficar comparável. */
+  /** Custo do que se detém, só dos ativos com valor conhecido — âmbito igual ao de totalValue, para o ganho ficar comparável. */
   investedComValorConhecido: number;
+  /** Ganho em aberto (valor − custo) e já fechado em vendas, dos mesmos ativos. */
+  unrealizedPL: number;
+  realizedPL: number;
   sinceInceptionGain: number;
+  /** Sobre tudo o que foi investido nesses ativos, incluindo o que já foi vendido. */
   sinceInceptionGainPercent: number | null;
   /** Rendimento (dividendos/juros) de TODOS os ativos — ao contrário de totalValue, isto é sempre um facto conhecido, não depende de cotação nenhuma. */
   totalIncome: number;
@@ -412,6 +595,8 @@ export type PortfolioTotals = {
 export function computePortfolioTotals(performance: AssetPerformanceRow[]): PortfolioTotals {
   let totalValue = 0;
   let investedComValorConhecido = 0;
+  let grossInvested = 0;
+  let realizedPL = 0;
   let incomeComValorConhecido = 0;
   let totalIncome = 0;
   let ativosSemValor = 0;
@@ -423,13 +608,211 @@ export function computePortfolioTotals(performance: AssetPerformanceRow[]): Port
       continue;
     }
     totalValue += row.currentValue;
-    investedComValorConhecido += row.netInvested;
+    investedComValorConhecido += row.costBasis;
+    grossInvested += row.grossInvested;
+    realizedPL += row.realizedPL;
     incomeComValorConhecido += row.incomeReceived;
   }
 
-  const sinceInceptionGain = totalValue - investedComValorConhecido + incomeComValorConhecido;
-  const sinceInceptionGainPercent =
-    investedComValorConhecido > 0 ? sinceInceptionGain / investedComValorConhecido : null;
+  const unrealizedPL = totalValue - investedComValorConhecido;
+  const sinceInceptionGain = unrealizedPL + realizedPL + incomeComValorConhecido;
+  const sinceInceptionGainPercent = grossInvested > 0 ? sinceInceptionGain / grossInvested : null;
 
-  return { totalValue, investedComValorConhecido, sinceInceptionGain, sinceInceptionGainPercent, totalIncome, ativosSemValor };
+  return {
+    totalValue,
+    investedComValorConhecido,
+    unrealizedPL,
+    realizedPL,
+    sinceInceptionGain,
+    sinceInceptionGainPercent,
+    totalIncome,
+    ativosSemValor,
+  };
+}
+
+// ── Rentabilidade anualizada, risco e composição ─────────────────────────
+
+const DIA_MS = 86_400_000;
+/** Abaixo disto, anualizar transforma uma oscilação de dias numa taxa absurda. */
+const DIAS_MINIMOS_XIRR = 90;
+
+/**
+ * XIRR: a taxa anual constante que explica o valor de hoje a partir das
+ * datas e montantes de cada movimento — comparável com um depósito ou um
+ * índice, ao contrário do ganho acumulado. Só com ativos de valor
+ * conhecido. null com menos de 90 dias de histórico ou sem solução.
+ *
+ * Bisseção (não Newton): mais lenta mas nunca diverge.
+ */
+export function computeXirr(assets: AssetLedger[], asOf: Date = new Date()): number | null {
+  const flows: { time: number; amount: number }[] = [];
+  for (const asset of assets) {
+    const value = currentAssetValue(asset, asOf);
+    if (value === null) continue;
+    for (const tx of upTo(asset.transactions, asOf)) {
+      // do ponto de vista do bolso: investir é sair dinheiro, receber é entrar
+      flows.push({ time: tx.date.getTime(), amount: TX_META[tx.type].costBasis === 1 ? -tx.amount : tx.amount });
+    }
+    if (value > 0) flows.push({ time: asOf.getTime(), amount: value });
+  }
+  if (!flows.some((f) => f.amount < 0) || !flows.some((f) => f.amount > 0)) return null;
+
+  const start = Math.min(...flows.map((f) => f.time));
+  if (asOf.getTime() - start < DIAS_MINIMOS_XIRR * DIA_MS) return null;
+
+  const presentValue = (rate: number) =>
+    flows.reduce((sum, f) => sum + f.amount / Math.pow(1 + rate, (f.time - start) / (365 * DIA_MS)), 0);
+
+  let low = -0.9999;
+  let high = 100;
+  let lowValue = presentValue(low);
+  if (!Number.isFinite(lowValue) || lowValue * presentValue(high) > 0) return null;
+
+  for (let i = 0; i < 200 && high - low > 1e-9; i++) {
+    const middle = (low + high) / 2;
+    const value = presentValue(middle);
+    if (value * lowValue > 0) {
+      low = middle;
+      lowValue = value;
+    } else {
+      high = middle;
+    }
+  }
+  return (low + high) / 2;
+}
+
+export type RealGain = {
+  /** Ganho em euros de hoje, acima (ou abaixo) da inflação. */
+  amount: number;
+  percent: number | null;
+};
+
+/**
+ * Ganho real do portefólio: cada movimento é trazido para euros de hoje
+ * pelo índice de preços da sua data. Um reforço do mês passado quase não
+ * leva inflação; um de há dez anos leva a dos dez anos.
+ * `indexAt` devolve o índice de uma data (null = sem dados → resultado null).
+ */
+export function computeRealGain(
+  assets: AssetLedger[],
+  indexAt: (date: Date) => number | null,
+  asOf: Date = new Date()
+): RealGain | null {
+  const indexNow = indexAt(asOf);
+  if (!indexNow) return null;
+
+  let amount = 0;
+  let invested = 0;
+  let hasValue = false;
+  for (const asset of assets) {
+    const value = currentAssetValue(asset, asOf);
+    if (value === null) continue;
+    hasValue = true;
+    amount += value;
+    for (const tx of upTo(asset.transactions, asOf)) {
+      const index = indexAt(tx.date);
+      if (!index) return null;
+      const today = tx.amount * (indexNow / index);
+      if (TX_META[tx.type].costBasis === 1) {
+        amount -= today;
+        invested += today;
+      } else {
+        amount += today;
+      }
+    }
+  }
+  return hasValue ? { amount, percent: invested > 0 ? amount / invested : null } : null;
+}
+
+export type Drawdown = {
+  /** Maior queda desde um pico (fração ≤ 0). */
+  max: number;
+  /** Distância de hoje ao pico mais alto (fração ≤ 0). */
+  current: number;
+};
+
+/**
+ * Queda máxima do DESEMPENHO, não do saldo: entre cada par de pontos
+ * desconta-se o que entrou e saiu, senão um levantamento parecia um crash
+ * e um reforço escondia uma queda. null com menos de dois pontos.
+ */
+export function computeDrawdown(assets: AssetLedger[], series: TimeSeriesPoint[], asOf: Date = new Date()): Drawdown | null {
+  if (series.length < 2) return null;
+  const valued = assets.filter((asset) => currentAssetValue(asset, asOf) !== null);
+
+  let index = 1;
+  let peak = 1;
+  let max = 0;
+  for (let i = 1; i < series.length; i++) {
+    const previous = series[i - 1]!;
+    const point = series[i]!;
+    let flow = 0;
+    let income = 0;
+    for (const asset of valued) {
+      for (const tx of asset.transactions) {
+        const day = tx.date.toISOString().slice(0, 10);
+        if (day <= previous.date || day > point.date) continue;
+        flow += flowIntoValue(tx);
+        if (TX_META[tx.type].isIncome) income += tx.amount;
+      }
+    }
+    const base = previous.value + flow / 2;
+    if (base > 0) index *= Math.max(0, 1 + (point.value - previous.value - flow + income) / base);
+    peak = Math.max(peak, index);
+    max = Math.min(max, index / peak - 1);
+  }
+  return { max, current: index / peak - 1 };
+}
+
+export type Concentration = { id: string; name: string; share: number };
+
+/** O maior ativo e o seu peso no valor conhecido do portefólio. */
+export function computeConcentration(performance: AssetPerformanceRow[]): Concentration | null {
+  const valued = performance.filter((row) => (row.currentValue ?? 0) > 0);
+  const total = valued.reduce((sum, row) => sum + row.currentValue!, 0);
+  if (total <= 0) return null;
+  const largest = valued.reduce((a, b) => (b.currentValue! > a.currentValue! ? b : a));
+  return { id: largest.id, name: largest.name, share: largest.currentValue! / total };
+}
+
+export type TrailingIncome = { amount: number; yield: number | null };
+
+/** Dividendos e juros dos últimos 12 meses, e o que rendem sobre o valor atual (só ativos com valor conhecido). */
+export function computeTrailingIncome(assets: AssetLedger[], asOf: Date = new Date()): TrailingIncome {
+  const start = new Date(asOf);
+  start.setUTCFullYear(start.getUTCFullYear() - 1);
+  // exclusivo no início: um dividendo de há exatamente um ano já saiu da janela
+  start.setTime(start.getTime() + 1);
+
+  let amount = 0;
+  let incomeOfValued = 0;
+  let value = 0;
+  for (const asset of assets) {
+    const income = incomeBetween(asset.transactions, start, asOf);
+    amount += income;
+    const current = currentAssetValue(asset, asOf);
+    if (current === null) continue;
+    incomeOfValued += income;
+    value += current;
+  }
+  return { amount, yield: value > 0 ? incomeOfValued / value : null };
+}
+
+export type Reserves = { emergencyFund: number; savings: number; total: number; share: number };
+
+/** Dinheiro marcado como fundo de emergência/poupança. Sem valorização conta ao custo: dinheiro parado vale o que lá está. */
+export function computeReserves(
+  rows: { purpose: "emergency_fund" | "savings" | null; currentValue: number | null; costBasis: number }[]
+): Reserves {
+  let emergencyFund = 0;
+  let savings = 0;
+  let portfolio = 0;
+  for (const row of rows) {
+    const value = row.currentValue ?? row.costBasis;
+    portfolio += value;
+    if (row.purpose === "emergency_fund") emergencyFund += value;
+    if (row.purpose === "savings") savings += value;
+  }
+  const total = emergencyFund + savings;
+  return { emergencyFund, savings, total, share: portfolio > 0 ? total / portfolio : 0 };
 }

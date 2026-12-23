@@ -13,7 +13,7 @@ export default async function UsersPage() {
         Todos os utilizadores partilham o mesmo portefólio — não há dados separados por pessoa. As contas são criadas só no painel do Supabase (Authentication → Users) — a app não cria contas.
       </p>
 
-      <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+      <section className="animate-entrada rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
         <h2 className="mb-4 text-sm font-semibold text-[var(--text-primary)]">Utilizadores existentes</h2>
         <ul className="flex flex-col divide-y divide-[var(--border)] text-sm">
           {users.map((user) => (

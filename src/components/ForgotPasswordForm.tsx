@@ -26,7 +26,7 @@ export function ForgotPasswordForm() {
         <p className="text-xs text-[var(--text-secondary)]">
           Não recebeste nada em alguns minutos? Verifica o spam ou tenta de novo.
         </p>
-        <Link href="/login" className="text-sm font-medium text-[var(--series-1)] hover:underline">
+        <Link href="/login" className="text-sm font-medium text-[var(--accent)] hover:underline">
           Voltar ao login
         </Link>
       </div>
@@ -45,7 +45,7 @@ export function ForgotPasswordForm() {
           type="email"
           autoComplete="email"
           required
-          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
         />
       </div>
 
@@ -64,7 +64,7 @@ export function ForgotPasswordForm() {
       <button
         type="submit"
         disabled={aEnviar}
-        className="w-full rounded-md bg-[var(--series-1)] px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+        className="w-full rounded-md bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-[var(--accent-foreground)] transition-opacity hover:opacity-90 disabled:opacity-60"
       >
         {aEnviar ? "A enviar…" : "Enviar link de recuperação"}
       </button>

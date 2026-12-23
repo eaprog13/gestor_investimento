@@ -20,10 +20,19 @@ create table if not exists public.profiles (
   id         uuid primary key references auth.users (id) on delete cascade,
   email      text not null unique,
   name       text not null,
+  -- Cor de destaque (ver src/lib/theme.ts) e modo claro/escuro/sistema (ver
+  -- src/lib/colorScheme.ts) — preferência pessoal, escolhida em /preferencias.
+  theme        text not null default 'blue',
+  color_scheme text not null default 'system' check (color_scheme in ('light', 'dark', 'system')),
   created_at timestamptz not null default now()
 );
 
 comment on table public.profiles is 'Dados complementares de cada membro da família com acesso à app.';
+
+-- Idempotente: numa base de dados já criada, basta correr estas duas linhas
+-- (ou o ficheiro inteiro outra vez — não recria a tabela).
+alter table public.profiles add column if not exists theme text not null default 'blue';
+alter table public.profiles add column if not exists color_scheme text not null default 'system' check (color_scheme in ('light', 'dark', 'system'));
 
 -- ── Ativos ─────────────────────────────────────────────────────────────
 -- Um ativo do portefólio: ação, ETF, cripto, imóvel, depósito, poupança...

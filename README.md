@@ -10,6 +10,8 @@ por categoria e desempenho ao longo do tempo.
 - **[Next.js 16](https://nextjs.org)** (App Router, TypeScript, Server Actions) — front-end e back-end na mesma app.
 - **[Tailwind CSS 4](https://tailwindcss.com)** + **[Recharts](https://recharts.org)** — UI e gráficos.
 - **[Supabase](https://supabase.com)** — Postgres gerido + Auth, acedidos via `@supabase/supabase-js` / `@supabase/ssr` (sem ORM — ver "Base de dados e autenticação" abaixo).
+- **[Motion](https://motion.dev)** (em modo leve, `LazyMotion`) — inclinação 3D dos cartões, mola e onda ao toque, "O teu portefólio em revista"; respeita o "reduzir movimento" do sistema. As transições entre páginas são `<ViewTransition>` do React.
+- **[Radix Dialog](https://www.radix-ui.com)** — foco e teclado da revista em ecrã inteiro.
 - **[zod](https://zod.dev)** — validação dos formulários.
 - **[Vitest](https://vitest.dev)** — testes da lógica de negócio.
 
@@ -137,6 +139,37 @@ limite de ~25 pedidos/dia do plano grátis da Alpha Vantage e corresponde ao
 pedido de "valores diários". Sem `ALPHA_VANTAGE_API_KEY` definida, ativos
 ligados à Alpha Vantage ficam silenciosamente sem cotação (fallback para
 valorização manual) — ver `.env.example`.
+
+## Como se calculam os KPIs
+
+Tudo em `src/lib/calculations.ts`, a partir das transações e valorizações:
+
+- **Valor atual** — cotação ao vivo; senão, a última valorização manual mais
+  o que entrou e saiu depois dela (um reforço não aparece como perda).
+- **Total investido** — custo médio do que ainda se detém. Uma venda leva a
+  parte proporcional do custo: pelas quantidades ou, sem elas, pela
+  valorização mais próxima da data.
+- **Ganho desde o início** — em aberto + fechado em vendas + dividendos e
+  juros, sobre tudo o que foi investido.
+- **Ganho do ano** — percentagem sobre o capital médio do período (Modified
+  Dietz): um reforço grande não a infla.
+- **Rentabilidade anual** — XIRR, com pelo menos 90 dias de histórico.
+- **Ganho acima da inflação** — cada movimento trazido para euros de hoje
+  pelo IPC da sua data.
+- **Queda máxima** — maior descida desde um pico, descontando reforços e
+  levantamentos. Só vê os dias com valorização registada.
+- **Rendimento em 12 meses**, **Maior ativo**, **Emergência e poupança**.
+
+Ativos sem valor conhecido ficam de fora dos ganhos (com aviso). Não há
+câmbio: com ativos fora do euro, o dashboard avisa que os totais são
+aproximados.
+
+## Preferências
+
+Em `/preferencias`, cada pessoa escolhe a cor de destaque e o modo
+claro/escuro, guardados em `profiles.theme` e `profiles.color_scheme`. Numa
+base de dados criada antes disto, volta a correr `supabase/schema.sql` (é
+idempotente) — até lá a app usa os valores por omissão.
 
 ## Poder de compra (inflação)
 

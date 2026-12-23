@@ -11,6 +11,14 @@ import {
   computeAssetPerformance,
   computePortfolioTotals,
   computeTrendContext,
+  computeCostBasis,
+  computeConcentration,
+  computeDrawdown,
+  computeRealGain,
+  computeReserves,
+  computeTrailingIncome,
+  computeXirr,
+  manualValue,
   type AssetLedger,
   type AssetPerformanceRow,
   type TxLite,
@@ -137,7 +145,7 @@ describe("computeAssetFinancials", () => {
 });
 
 describe("computeYtd", () => {
-  it("ativo novo este ano (comprado e valorizado só dentro do ano): sem baseline, % fica null", () => {
+  it("ativo novo este ano (comprado e valorizado só dentro do ano): a % conta desde o primeiro movimento", () => {
     const asset: AssetLedger = {
       id: "a1",
       name: "ETF",
@@ -149,9 +157,10 @@ describe("computeYtd", () => {
     const ytd = computeYtd([asset], new Date("2026-08-01"));
     // O €1000 investido em fevereiro está dentro do próprio ano, por isso
     // já é capturado pelo netFlowYTD — não há cost basis "antes do ano" (é
-    // zero), por isso não há baseline para uma percentagem.
+    // zero). O capital médio (Modified Dietz) é os €1000 inteiros, porque o
+    // período só começa na data da compra.
     expect(ytd.gainAmount).toBe(100); // 1100 (valor atual) - 1000 (entrada este ano)
-    expect(ytd.gainPercent).toBeNull();
+    expect(ytd.gainPercent).toBeCloseTo(0.1, 10);
   });
 
   it("gainAmount inclui o cost basis pré-ano quando falta snapshot de arranque", () => {
@@ -393,7 +402,11 @@ describe("computeAssetPerformance", () => {
 });
 
 function performanceRow(over: Partial<AssetPerformanceRow>): AssetPerformanceRow {
+  const invested = over.netInvested ?? 100;
   return {
+    costBasis: invested,
+    grossInvested: invested,
+    realizedPL: 0,
     id: "a",
     name: "Ativo",
     category: "X",
@@ -448,5 +461,256 @@ describe("computePortfolioTotals", () => {
     expect(totals.investedComValorConhecido).toBe(300); // não os 1000 do ativo sem valor
     expect(totals.sinceInceptionGain).toBe(40); // (330-300)+10 — nunca -1000 e picos
     expect(totals.totalIncome).toBe(10); // rendimento é sempre um facto conhecido
+  });
+});
+
+const d = (texto: string) => new Date(texto);
+
+function ledger(over: Partial<AssetLedger>): AssetLedger {
+  return { id: "a", name: "A", category: "X", currency: "EUR", transactions: [], snapshots: [], ...over };
+}
+
+describe("computeCostBasis", () => {
+  it("venda com quantidades: sai a parte proporcional do custo, o resto é ganho realizado", () => {
+    const custo = computeCostBasis([
+      { type: "BUY", date: d("2025-01-01"), amount: 1000, quantity: 10 },
+      { type: "SELL", date: d("2025-06-01"), amount: 900, quantity: 6 },
+    ]);
+    expect(custo.costBasis).toBeCloseTo(400, 10);
+    expect(custo.realizedPL).toBeCloseTo(300, 10);
+    expect(custo.grossInvested).toBe(1000);
+  });
+
+  it("venda parcial sem quantidades usa a valorização mais próxima — regressão do +500%", () => {
+    const financials = computeAssetFinancials(
+      [
+        { type: "BUY", date: d("2025-01-01"), amount: 1000 },
+        { type: "SELL", date: d("2025-06-01"), amount: 900 },
+      ],
+      [{ date: d("2025-07-01"), value: 600 }],
+      d("2026-01-01")
+    );
+    expect(financials.costBasis).toBeCloseTo(400, 10); // vendeu 900 de 1500 = 60%
+    expect(financials.unrealizedPLPercent).toBeCloseTo(0.5, 10);
+    expect(financials.totalReturn).toBeCloseTo(500, 10);
+    expect(financials.totalReturnPercent).toBeCloseTo(0.5, 10);
+  });
+
+  it("vender tudo com lucro deixa custo zero, nunca negativo", () => {
+    const custo = computeCostBasis([
+      { type: "BUY", date: d("2025-01-01"), amount: 1000, quantity: 10 },
+      { type: "SELL", date: d("2025-06-01"), amount: 1400, quantity: 10 },
+    ]);
+    expect(custo.costBasis).toBe(0);
+    expect(custo.realizedPL).toBe(400);
+  });
+
+  it("sem quantidades nem valorizações, recupera primeiro o custo", () => {
+    const custo = computeCostBasis([
+      { type: "DEPOSIT", date: d("2025-01-01"), amount: 1000 },
+      { type: "WITHDRAWAL", date: d("2025-06-01"), amount: 1100 },
+    ]);
+    expect(custo).toEqual({ costBasis: 0, realizedPL: 100, grossInvested: 1000 });
+  });
+
+  it("netInvested = costBasis − realizedPL, com vendas e recompras", () => {
+    const f = computeAssetFinancials(
+      [
+        { type: "BUY", date: d("2025-01-01"), amount: 1000, quantity: 10 },
+        { type: "SELL", date: d("2025-02-01"), amount: 700, quantity: 5 },
+        { type: "BUY", date: d("2025-03-01"), amount: 300, quantity: 2 },
+        { type: "FEE", date: d("2025-03-01"), amount: 5 },
+      ],
+      []
+    );
+    expect(f.costBasis - f.realizedPL).toBeCloseTo(f.netInvested, 10);
+  });
+});
+
+describe("manualValue", () => {
+  it("um reforço depois da última valorização soma ao valor — não é uma perda", () => {
+    const transactions: TxLite[] = [
+      { type: "BUY", date: d("2025-01-01"), amount: 1000 },
+      { type: "BUY", date: d("2025-03-01"), amount: 500 },
+      { type: "FEE", date: d("2025-03-01"), amount: 2 },
+    ];
+    expect(manualValue(transactions, [{ date: d("2025-02-01"), value: 1100 }], d("2025-04-01"))).toBe(1600);
+  });
+
+  it("movimento do próprio dia da valorização já está incluído nela", () => {
+    expect(
+      manualValue([{ type: "BUY", date: d("2025-02-01"), amount: 500 }], [{ date: d("2025-02-01"), value: 510 }], d("2025-04-01"))
+    ).toBe(510);
+  });
+});
+
+describe("computeYtd — percentagem", () => {
+  it("um reforço grande não infla a percentagem (dava +100%)", () => {
+    const ytd = computeYtd(
+      [
+        ledger({
+          transactions: [
+            { type: "BUY", date: d("2025-01-01"), amount: 1000 },
+            { type: "BUY", date: d("2026-01-10"), amount: 9000 },
+          ],
+          snapshots: [
+            { date: d("2025-12-31"), value: 1000 },
+            { date: d("2026-12-01"), value: 11000 },
+          ],
+        }),
+      ],
+      d("2026-12-20")
+    );
+    expect(ytd.gainAmount).toBe(1000);
+    expect(ytd.gainPercent).toBeGreaterThan(0.1);
+    expect(ytd.gainPercent).toBeLessThan(0.105);
+  });
+});
+
+describe("computePortfolioTimeSeries — ativos avaliados mais tarde", () => {
+  it("entram ao custo até à primeira valorização, sem queda falsa", () => {
+    const compra: TxLite = { type: "BUY", date: d("2025-01-01"), amount: 1000 };
+    const serie = computePortfolioTimeSeries([
+      ledger({ id: "a", transactions: [compra], snapshots: [{ date: d("2025-01-02"), value: 1000 }] }),
+      ledger({ id: "b", transactions: [compra], snapshots: [{ date: d("2025-03-01"), value: 1000 }] }),
+      ledger({ id: "nunca-avaliado", transactions: [compra] }),
+    ]);
+    expect(serie.map((p) => [p.value, p.invested])).toEqual([
+      [2000, 2000],
+      [2000, 2000],
+    ]);
+  });
+
+  it("com asOf, o último ponto é o valor atual (cotação ao vivo)", () => {
+    const serie = computePortfolioTimeSeries(
+      [
+        ledger({
+          transactions: [{ type: "BUY", date: d("2025-01-01"), amount: 1000, quantity: 10 }],
+          snapshots: [{ date: d("2025-02-01"), value: 1000 }],
+          livePrice: 120,
+        }),
+      ],
+      d("2025-03-01")
+    );
+    expect(serie.at(-1)).toEqual({ date: "2025-03-01", value: 1200, invested: 1000 });
+  });
+});
+
+describe("computeXirr", () => {
+  it("1000 € que valem 1100 € um ano depois = 10%", () => {
+    const ativo = ledger({
+      transactions: [{ type: "BUY", date: d("2025-01-01"), amount: 1000 }],
+      snapshots: [{ date: d("2026-01-01"), value: 1100 }],
+    });
+    expect(computeXirr([ativo], d("2026-01-01"))).toBeCloseTo(0.1, 6);
+  });
+
+  it("perdas dão taxa negativa; dividendos contam", () => {
+    const base = { transactions: [{ type: "BUY" as const, date: d("2025-01-01"), amount: 1000 }], snapshots: [{ date: d("2026-01-01"), value: 900 }] };
+    expect(computeXirr([ledger(base)], d("2026-01-01"))).toBeCloseTo(-0.1, 6);
+    const comDividendo = ledger({
+      ...base,
+      transactions: [...base.transactions, { type: "DIVIDEND", date: d("2026-01-01"), amount: 150 }],
+    });
+    expect(computeXirr([comDividendo], d("2026-01-01"))).toBeCloseTo(0.05, 6);
+  });
+
+  it("null com menos de 90 dias, e sem valor conhecido", () => {
+    const transactions: TxLite[] = [{ type: "BUY", date: d("2025-01-01"), amount: 1000 }];
+    expect(computeXirr([ledger({ transactions, snapshots: [{ date: d("2025-01-10"), value: 1050 }] })], d("2025-01-10"))).toBeNull();
+    expect(computeXirr([ledger({ transactions })], d("2026-01-01"))).toBeNull();
+  });
+});
+
+describe("computeRealGain", () => {
+  const indice = (data: Date) => (data < d("2025-01-01") ? null : data < d("2026-01-01") ? 100 : 110);
+
+  it("acompanhar exatamente a inflação é ganho real zero", () => {
+    const ativo = ledger({
+      transactions: [{ type: "BUY", date: d("2025-01-01"), amount: 1000 }],
+      snapshots: [{ date: d("2026-01-01"), value: 1100 }],
+    });
+    expect(computeRealGain([ativo], indice, d("2026-02-01"))!.amount).toBeCloseTo(0, 8);
+  });
+
+  it("um reforço recente não leva a inflação antiga", () => {
+    const ativo = ledger({
+      transactions: [{ type: "BUY", date: d("2026-01-15"), amount: 1000 }],
+      snapshots: [{ date: d("2026-02-01"), value: 1000 }],
+    });
+    expect(computeRealGain([ativo], indice, d("2026-02-01"))).toEqual({ amount: 0, percent: 0 });
+  });
+
+  it("null sem índice para a data de algum movimento", () => {
+    const ativo = ledger({
+      transactions: [{ type: "BUY", date: d("2020-01-01"), amount: 1000 }],
+      snapshots: [{ date: d("2026-01-01"), value: 1000 }],
+    });
+    expect(computeRealGain([ativo], indice, d("2026-02-01"))).toBeNull();
+  });
+});
+
+describe("computeDrawdown", () => {
+  it("mede a queda desde o pico", () => {
+    const ativo = ledger({
+      transactions: [{ type: "BUY", date: d("2025-01-01"), amount: 1000 }],
+      snapshots: [
+        { date: d("2025-01-01"), value: 1000 },
+        { date: d("2025-02-01"), value: 1200 },
+        { date: d("2025-03-01"), value: 900 },
+        { date: d("2025-04-01"), value: 1080 },
+      ],
+    });
+    const queda = computeDrawdown([ativo], computePortfolioTimeSeries([ativo]), d("2025-04-01"))!;
+    expect(queda.max).toBeCloseTo(-0.25, 10);
+    expect(queda.current).toBeCloseTo(-0.1, 10);
+  });
+
+  it("um levantamento não é uma queda", () => {
+    const ativo = ledger({
+      transactions: [
+        { type: "DEPOSIT", date: d("2025-01-01"), amount: 1000 },
+        { type: "WITHDRAWAL", date: d("2025-02-01"), amount: 600 },
+      ],
+      snapshots: [
+        { date: d("2025-01-01"), value: 1000 },
+        { date: d("2025-03-01"), value: 400 },
+      ],
+    });
+    expect(computeDrawdown([ativo], computePortfolioTimeSeries([ativo]), d("2025-03-01"))).toEqual({ max: 0, current: 0 });
+  });
+});
+
+describe("composição e rendimento", () => {
+  it("computeConcentration devolve o maior ativo e ignora os sem valor", () => {
+    const linhas = [
+      performanceRow({ id: "a", currentValue: 750 }),
+      performanceRow({ id: "b", currentValue: 250 }),
+      performanceRow({ id: "c", currentValue: null }),
+    ];
+    expect(computeConcentration(linhas)).toEqual({ id: "a", name: "Ativo", share: 0.75 });
+    expect(computeConcentration([])).toBeNull();
+  });
+
+  it("computeTrailingIncome conta só os últimos 12 meses", () => {
+    const ativo = ledger({
+      transactions: [
+        { type: "BUY", date: d("2024-01-01"), amount: 1000 },
+        { type: "DIVIDEND", date: d("2024-06-01"), amount: 99 },
+        { type: "INTEREST", date: d("2025-12-01"), amount: 40 },
+      ],
+      snapshots: [{ date: d("2025-12-31"), value: 1000 }],
+    });
+    expect(computeTrailingIncome([ativo], d("2026-01-01"))).toEqual({ amount: 40, yield: 0.04 });
+  });
+
+  it("computeReserves soma por finalidade e usa o custo quando não há valor", () => {
+    expect(
+      computeReserves([
+        { purpose: "emergency_fund", currentValue: null, costBasis: 300 },
+        { purpose: "savings", currentValue: 200, costBasis: 100 },
+        { purpose: null, currentValue: 500, costBasis: 400 },
+      ])
+    ).toEqual({ emergencyFund: 300, savings: 200, total: 500, share: 0.5 });
   });
 });

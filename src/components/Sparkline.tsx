@@ -5,7 +5,7 @@ export function Sparkline({
   data,
   width = 96,
   height = 28,
-  color = "var(--series-1)",
+  color = "var(--accent)",
 }: {
   data: number[];
   width?: number;
@@ -39,6 +39,8 @@ export function Sparkline({
     >
       <polyline
         points={points.join(" ")}
+        pathLength={1}
+        className="linha-desenha"
         fill="none"
         stroke={color}
         strokeWidth={1.75}

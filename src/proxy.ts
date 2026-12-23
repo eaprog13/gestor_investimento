@@ -56,8 +56,12 @@ export async function proxy(pedido: NextRequest) {
   // escolhido em src/composition/autenticacao.ts, que também reforça os
   // cookies (HTTP-only, Secure).
   const autenticacao = criarAutenticacao({
-    ler: (nome) => pedido.cookies.get(nome)?.value,
+    lerTodos: () => pedido.cookies.getAll().map(({ name, value }) => ({ nome: name, valor: value })),
     escrever: (nome, valor, opcoes) => resposta.cookies.set({ name: nome, value: valor, ...opcoes }),
+    // anti-cache pedido pelo Supabase quando renova a sessão (ver ArmazemCookies)
+    cabecalhos: (cabecalhos) => {
+      for (const [chave, valor] of Object.entries(cabecalhos)) resposta.headers.set(chave, valor);
+    },
   });
 
   let user = await autenticacao.utilizadorAtual();

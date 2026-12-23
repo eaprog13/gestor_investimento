@@ -1,10 +1,13 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { useFormStatus } from "react-dom";
+import { useToast } from "@/components/feedback/Toaster";
+import { Pressable } from "@/components/ui/pressable";
 import type { ActionState } from "@/app/(app)/assets/actions";
 import { toDateInputValue } from "@/lib/format";
-import { TRANSACTION_TYPES } from "@/lib/validation";
+import { TRANSACTION_TYPES } from "@/core/types";
+import { lerDecimal } from "@/lib/sanitizacao";
 import { formatTransactionType } from "@/lib/format";
 
 const initialState: ActionState = { status: "idle" };
@@ -12,13 +15,13 @@ const initialState: ActionState = { status: "idle" };
 function SubmitButton({ label }: { label: string }) {
   const { pending } = useFormStatus();
   return (
-    <button
+    <Pressable
       type="submit"
       disabled={pending}
-      className="rounded-md bg-[var(--series-1)] px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-60"
+      className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--accent-foreground)] transition-opacity hover:opacity-90 disabled:opacity-60"
     >
       {pending ? "A guardar…" : label}
-    </button>
+    </Pressable>
   );
 }
 
@@ -46,6 +49,13 @@ export function TransactionForm({
   defaultValues,
 }: TransactionFormProps) {
   const [state, formAction] = useActionState(action, initialState);
+  const avisar = useToast();
+
+  // cada envio devolve um objeto novo: dois seguidos dão dois avisos
+  useEffect(() => {
+    if (state.status === "success") avisar({ message: "Movimento guardado." });
+  }, [state, avisar]);
+
   const [quantity, setQuantity] = useState(defaultValues?.quantity?.toString() ?? "");
   const [unitPrice, setUnitPrice] = useState(defaultValues?.unitPrice?.toString() ?? "");
   const [amount, setAmount] = useState(defaultValues?.amount?.toString() ?? "");
@@ -53,8 +63,8 @@ export function TransactionForm({
   function handleQtyOrPrice(qty: string, price: string) {
     setQuantity(qty);
     setUnitPrice(price);
-    const q = parseFloat(qty);
-    const p = parseFloat(price);
+    const q = lerDecimal(qty);
+    const p = lerDecimal(price);
     if (!Number.isNaN(q) && !Number.isNaN(p)) {
       setAmount((q * p).toFixed(2));
     }
@@ -74,7 +84,7 @@ export function TransactionForm({
             name="assetId"
             required
             defaultValue={defaultValues?.assetId ?? ""}
-            className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+            className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
           >
             <option value="" disabled>
               Escolhe um ativo
@@ -98,7 +108,7 @@ export function TransactionForm({
             name="type"
             required
             defaultValue={defaultValues?.type ?? "BUY"}
-            className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+            className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
           >
             {TRANSACTION_TYPES.map((type) => (
               <option key={type} value={type}>
@@ -118,7 +128,7 @@ export function TransactionForm({
             type="date"
             required
             defaultValue={defaultValues?.date ?? toDateInputValue()}
-            className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+            className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
           />
         </div>
       </div>
@@ -131,11 +141,12 @@ export function TransactionForm({
           <input
             id="quantity"
             name="quantity"
-            type="number"
-            step="any"
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
             value={quantity}
             onChange={(e) => handleQtyOrPrice(e.target.value, unitPrice)}
-            className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+            className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
           />
         </div>
         <div className="flex flex-col gap-1.5">
@@ -145,11 +156,12 @@ export function TransactionForm({
           <input
             id="unitPrice"
             name="unitPrice"
-            type="number"
-            step="any"
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
             value={unitPrice}
             onChange={(e) => handleQtyOrPrice(quantity, e.target.value)}
-            className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+            className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
           />
         </div>
       </div>
@@ -161,14 +173,14 @@ export function TransactionForm({
         <input
           id="amount"
           name="amount"
-          type="number"
-          step="any"
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
           required
-          min={0}
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
           placeholder="preenchido a partir de quantidade × preço, ou introduz diretamente"
-          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
         />
       </div>
 
@@ -180,18 +192,13 @@ export function TransactionForm({
           id="notes"
           name="notes"
           defaultValue={defaultValues?.notes ?? ""}
-          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
         />
       </div>
 
       {state.status === "error" ? (
         <p role="alert" className="text-sm font-medium text-[var(--delta-bad)]">
           {state.message}
-        </p>
-      ) : null}
-      {state.status === "success" ? (
-        <p className="text-sm font-medium" style={{ color: "var(--delta-good)" }}>
-          Movimento guardado.
         </p>
       ) : null}
 

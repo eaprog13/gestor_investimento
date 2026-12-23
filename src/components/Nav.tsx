@@ -1,148 +1,169 @@
 "use client";
 
-import { useState } from "react";
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Wallet, Receipt, Users, Menu, X } from "lucide-react";
+import * as m from "motion/react-m";
+import { LayoutDashboard, Palette, Plus, Receipt, Wallet } from "lucide-react";
 import { LogoutButton } from "@/components/LogoutButton";
 import { Logo } from "@/components/Logo";
+import { MOLA, PressableLink } from "@/components/ui/pressable";
+import { cn } from "@/lib/utils";
 
+// Ordem = ordem no ecrã: decide a direção da transição entre páginas
+// (separador à direita → a página nova vem da direita). "Utilizadores"
+// (raramente usado) vive dentro de Preferências — ver isActive.
 const LINKS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/assets", label: "Ativos", icon: Wallet },
   { href: "/transactions", label: "Livro-razão", icon: Receipt },
-  { href: "/settings/users", label: "Utilizadores", icon: Users },
+  { href: "/preferencias", label: "Preferências", icon: Palette },
 ];
 
 function isActive(pathname: string, href: string) {
+  if (href === "/preferencias" && pathname.startsWith("/settings")) return true;
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function direcao(atual: number, destino: number): string[] | undefined {
+  if (atual < 0 || destino === atual) return undefined;
+  return [destino > atual ? "nav-forward" : "nav-back"];
 }
 
 /**
  * Traço por baixo do link enquanto a página dele carrega — confirma o
- * clique logo, antes ainda de o esqueleto (loading.tsx) chegar. Tamanho
- * fixo e sempre presente (só muda a opacidade), para não mexer no layout.
- * Ver node_modules/next/dist/docs/01-app/03-api-reference/04-functions/use-link-status.md.
+ * clique logo, antes ainda de o esqueleto (loading.tsx) chegar. Sempre
+ * presente (só muda a opacidade), para não mexer no layout.
  */
 function IndicadorPendente() {
   const { pending } = useLinkStatus();
   return (
     <span
       aria-hidden
-      className={`pointer-events-none absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-[var(--series-1)] transition-opacity duration-150 ${
-        pending ? "animate-pulse opacity-100" : "opacity-0"
-      }`}
+      className={cn(
+        "pointer-events-none absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent transition-opacity duration-150",
+        pending ? "animate-pulse opacity-100" : "opacity-0",
+      )}
     />
   );
 }
 
+/**
+ * Dois menus, um por tamanho de ecrã: separadores no cabeçalho a partir de
+ * "md"; no telemóvel, barra fixa em baixo, ao alcance do polegar, com um
+ * "+" ao centro para registar um movimento. O fundo do separador ativo
+ * desliza de um para o outro (layoutId do Motion — o layout não desmonta
+ * entre páginas).
+ */
 export function Nav({ userName }: { userName: string }) {
   const pathname = usePathname();
-  // Antes disto, <768px mostrava uma faixa de abas com scroll horizontal —
-  // escondia "Utilizadores" fora do ecrã sem qualquer pista de que havia
-  // mais para o lado. Um menu hamburguer é sempre visível e não esconde
-  // nada. Fecha sozinho ao mudar de página.
-  const [menuAberto, setMenuAberto] = useState(false);
-  // Sem useEffect: ajustar estado durante o render em resposta a uma prop
-  // que mudou é o padrão recomendado pelo React (evita o re-render extra
-  // de um efeito) e resolve o aviso do eslint (react-hooks/set-state-in-effect).
-  const [pathnameAnterior, setPathnameAnterior] = useState(pathname);
-  if (pathname !== pathnameAnterior) {
-    setPathnameAnterior(pathname);
-    setMenuAberto(false);
-  }
+  const atual = LINKS.findIndex(({ href }) => isActive(pathname, href));
 
   return (
-    <header className="sticky top-0 z-10 border-b border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur">
-      {/* Grid "1fr auto 1fr": as colunas dos lados dividem o espaço
-          sobrante em partes IGUAIS entre si (ao contrário de "auto 1fr
-          auto", em que só a coluna do meio recebia esse espaço) — só assim
-          o menu fica realmente centrado, independentemente de o nome da
-          app e as ações terem larguras diferentes. */}
-      <div className="mx-auto grid max-w-6xl grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 py-3 sm:px-6">
-        {/* Nome completo só a partir de "md" — abaixo disso quebrava em 2
-            linhas e empurrava a altura do cabeçalho (ver Logo.tsx). */}
-        {/* O logo leva à página inicial ("/", que reencaminha para o
-            dashboard) — padrão que qualquer utilizador espera. */}
-        <Link
-          href="/"
-          aria-label="Gestor de Investimento — página inicial"
-          className="justify-self-start rounded-md transition-opacity hover:opacity-80"
-        >
-          <Logo />
-        </Link>
+    <>
+      <header className="sticky top-0 z-20 border-b border-border bg-surface/90 backdrop-blur">
+        {/* "1fr auto 1fr": o menu fica realmente centrado, seja qual for a
+            largura do logótipo e das ações dos lados. */}
+        <div className="mx-auto grid max-w-6xl grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 py-3 sm:px-6">
+          <Link
+            href="/dashboard"
+            transitionTypes={direcao(atual, 0)}
+            aria-label="Gestor de Investimento — página inicial"
+            className="justify-self-start rounded-md transition-opacity hover:opacity-80"
+          >
+            <Logo />
+          </Link>
 
-        <nav className="hidden items-center gap-1 md:flex">
-          {LINKS.map(({ href, label, icon: Icon }) => {
-            const active = isActive(pathname, href);
-            return (
-              <Link
-                key={href}
-                href={href}
-                aria-current={active ? "page" : undefined}
-                className={`relative inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-all duration-200 ease-out active:scale-[0.97] ${
-                  active
-                    ? "bg-[var(--series-1)]/10 font-medium text-[var(--series-1)]"
-                    : "text-[var(--text-secondary)] hover:bg-[var(--background)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <Icon size={16} aria-hidden />
-                {label}
-                <IndicadorPendente />
-              </Link>
-            );
-          })}
-        </nav>
+          <nav aria-label="Principal" className="hidden items-center gap-1 md:flex">
+            {LINKS.map(({ href, label, icon: Icon }, indice) => {
+              const ativo = indice === atual;
+              return (
+                <PressableLink
+                  key={href}
+                  href={href}
+                  transitionTypes={direcao(atual, indice)}
+                  aria-current={ativo ? "page" : undefined}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-200",
+                    ativo ? "text-accent" : "text-foreground-muted hover:bg-surface-hover hover:text-foreground",
+                  )}
+                >
+                  {ativo && (
+                    <m.span
+                      layoutId="nav-ativo-largo"
+                      transition={MOLA}
+                      aria-hidden
+                      className="absolute inset-0 rounded-lg bg-accent/12 ring-1 ring-accent/25"
+                    />
+                  )}
+                  <Icon size={16} aria-hidden className="relative" />
+                  <span className="relative">{label}</span>
+                  <IndicadorPendente />
+                </PressableLink>
+              );
+            })}
+          </nav>
+          <span className="md:hidden" />
 
-        {/* Hamburguer: substitui o menu completo em todo o intervalo <768px. */}
-        <button
-          type="button"
-          onClick={() => setMenuAberto((aberto) => !aberto)}
-          aria-expanded={menuAberto}
-          aria-controls="menu-mobile"
-          aria-label={menuAberto ? "Fechar menu" : "Abrir menu"}
-          className="flex items-center justify-center rounded-md p-2 text-[var(--text-secondary)] transition-colors hover:bg-[var(--background)] hover:text-[var(--text-primary)] md:hidden"
-        >
-          {menuAberto ? <X size={20} /> : <Menu size={20} />}
-        </button>
-
-        <div className="hidden items-center justify-self-end gap-3 md:flex">
-          <span className="text-sm text-[var(--text-secondary)]">{userName}</span>
-          <span className="h-5 w-px bg-[var(--border)]" aria-hidden />
-          <LogoutButton />
-        </div>
-      </div>
-
-      {menuAberto && (
-        <nav
-          id="menu-mobile"
-          className="flex flex-col gap-0.5 border-t border-[var(--border)] p-2 md:hidden"
-        >
-          {LINKS.map(({ href, label, icon: Icon }) => {
-            const active = isActive(pathname, href);
-            return (
-              <Link
-                key={href}
-                href={href}
-                aria-current={active ? "page" : undefined}
-                className={`relative flex items-center gap-2 rounded-md px-3 py-2.5 text-sm transition-colors ${
-                  active
-                    ? "bg-[var(--series-1)]/10 font-medium text-[var(--series-1)]"
-                    : "text-[var(--text-secondary)] hover:bg-[var(--background)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <Icon size={16} aria-hidden />
-                {label}
-                <IndicadorPendente />
-              </Link>
-            );
-          })}
-          <div className="mt-1 flex items-center justify-between border-t border-[var(--border)] px-3 pt-2">
-            <span className="text-sm text-[var(--text-secondary)]">{userName}</span>
+          <div className="flex items-center gap-3 justify-self-end">
+            <span className="hidden text-sm text-foreground-muted lg:inline">{userName}</span>
             <LogoutButton />
           </div>
-        </nav>
+        </div>
+      </header>
+
+      <nav
+        aria-label="Principal"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface/92 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+      >
+        <div className="mx-auto grid max-w-md grid-cols-5 items-end px-2">
+          {LINKS.slice(0, 2).map((link, indice) => (
+            <SeparadorMovel key={link.href} link={link} ativo={atual === indice} tipos={direcao(atual, indice)} />
+          ))}
+          <div className="flex justify-center">
+            <PressableLink
+              href="/transactions/new"
+              aria-label="Registar movimento"
+              className="-mt-5 mb-2 flex h-14 w-14 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-lg shadow-accent/35 ring-4 ring-surface"
+            >
+              <Plus size={26} strokeWidth={2.5} />
+            </PressableLink>
+          </div>
+          {LINKS.slice(2).map((link, i) => (
+            <SeparadorMovel key={link.href} link={link} ativo={atual === i + 2} tipos={direcao(atual, i + 2)} />
+          ))}
+        </div>
+      </nav>
+    </>
+  );
+}
+
+function SeparadorMovel({
+  link: { href, label, icon: Icon },
+  ativo,
+  tipos,
+}: {
+  link: (typeof LINKS)[number];
+  ativo: boolean;
+  tipos: string[] | undefined;
+}) {
+  return (
+    <PressableLink
+      href={href}
+      transitionTypes={tipos}
+      aria-current={ativo ? "page" : undefined}
+      className={cn(
+        "flex flex-col items-center gap-0.5 rounded-xl py-2 text-[10px] font-medium transition-colors",
+        ativo ? "text-accent" : "text-foreground-muted",
       )}
-    </header>
+    >
+      <span className="relative flex h-7 w-12 items-center justify-center">
+        {ativo && (
+          <m.span layoutId="nav-ativo-movel" transition={MOLA} aria-hidden className="absolute inset-0 rounded-full bg-accent/14" />
+        )}
+        <Icon size={19} aria-hidden className="relative" strokeWidth={ativo ? 2.4 : 2} />
+      </span>
+      {label}
+      <IndicadorPendente />
+    </PressableLink>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
+import { Pressable } from "@/components/ui/pressable";
 import type { ActionState } from "@/app/(app)/assets/actions";
 
 const initialState: ActionState = { status: "idle" };
@@ -9,13 +10,13 @@ const initialState: ActionState = { status: "idle" };
 function SubmitButton({ label }: { label: string }) {
   const { pending } = useFormStatus();
   return (
-    <button
+    <Pressable
       type="submit"
       disabled={pending}
-      className="rounded-md bg-[var(--series-1)] px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-60"
+      className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--accent-foreground)] transition-opacity hover:opacity-90 disabled:opacity-60"
     >
       {pending ? "A guardar…" : label}
-    </button>
+    </Pressable>
   );
 }
 
@@ -48,7 +49,7 @@ export function AssetForm({ action, submitLabel, defaultValues }: AssetFormProps
           required
           defaultValue={defaultValues?.name}
           placeholder="ex: ETF MSCI World"
-          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
         />
       </div>
 
@@ -63,7 +64,7 @@ export function AssetForm({ action, submitLabel, defaultValues }: AssetFormProps
           list="category-suggestions"
           defaultValue={defaultValues?.category}
           placeholder="ex: Ações, Cripto, Imóveis, Depósitos…"
-          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
         />
         <datalist id="category-suggestions">
           <option value="Ações" />
@@ -89,7 +90,7 @@ export function AssetForm({ action, submitLabel, defaultValues }: AssetFormProps
           required
           maxLength={3}
           defaultValue={defaultValues?.currency ?? "EUR"}
-          className="w-24 rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm uppercase outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+          className="w-24 rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm uppercase outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
         />
       </div>
 
@@ -102,7 +103,7 @@ export function AssetForm({ action, submitLabel, defaultValues }: AssetFormProps
           name="notes"
           rows={3}
           defaultValue={defaultValues?.notes ?? ""}
-          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
         />
       </div>
 
@@ -114,7 +115,7 @@ export function AssetForm({ action, submitLabel, defaultValues }: AssetFormProps
           id="priceProvider"
           name="priceProvider"
           defaultValue={defaultValues?.priceProvider ?? ""}
-          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
         >
           <option value="">Sem cotação (valorização manual)</option>
           <option value="coingecko">Cripto — CoinGecko</option>
@@ -125,7 +126,7 @@ export function AssetForm({ action, submitLabel, defaultValues }: AssetFormProps
           name="priceSymbol"
           defaultValue={defaultValues?.priceSymbol ?? ""}
           placeholder="Símbolo: ex. &quot;bitcoin&quot; (CoinGecko) ou &quot;AAPL&quot; (Alpha Vantage)"
-          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
         />
         <p className="text-xs text-[var(--text-muted)]">
           Cruza o valor investido com o preço de mercado diário. Na CoinGecko o símbolo é o{" "}
@@ -145,7 +146,7 @@ export function AssetForm({ action, submitLabel, defaultValues }: AssetFormProps
           id="purpose"
           name="purpose"
           defaultValue={defaultValues?.purpose ?? ""}
-          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)] focus:ring-1 focus:ring-[var(--series-1)]"
+          className="rounded-md border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
         >
           <option value="">Nenhuma</option>
           <option value="emergency_fund">É o fundo de emergência</option>
@@ -154,9 +155,9 @@ export function AssetForm({ action, submitLabel, defaultValues }: AssetFormProps
         <p className="text-xs text-[var(--text-muted)]">
           Independente da categoria — marca este ativo como sendo (ou albergando) o fundo de emergência ou a
           poupança, mesmo que a categoria seja outra (ex: um Certificado de Aforro onde na prática guardas o fundo
-          de emergência). Só afeta o KPI de{" "}
-          <strong className="text-[var(--text-secondary)]">poder de compra</strong> no dashboard — nunca cria valor
-          novo nem duplica nada, é só uma etiqueta sobre o mesmo dinheiro que já cá está.
+          de emergência). Só afeta os cartões{" "}
+          <strong className="text-[var(--text-secondary)]">Emergência e poupança</strong> e poder de compra do
+          dashboard — nunca cria valor novo nem duplica nada, é só uma etiqueta sobre o mesmo dinheiro que já cá está.
         </p>
       </div>
 

@@ -50,7 +50,7 @@ export function PoderDeCompraCard({ dados }: { dados: PoderDeCompraResultado }) 
             <span className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
               {ativo.category}
               {ativo.purpose && (
-                <span className="rounded-full bg-[var(--series-1)]/15 px-2 py-0.5 text-[var(--series-1)]">
+                <span className="rounded-full bg-[var(--accent)]/15 px-2 py-0.5 text-[var(--accent)]">
                   {LABEL_PURPOSE[ativo.purpose]}
                 </span>
               )}

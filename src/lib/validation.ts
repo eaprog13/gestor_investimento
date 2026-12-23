@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { COLOR_SCHEME_OPTIONS } from "@/lib/colorScheme";
+import { lerDecimal, limparTexto, limparTextoLongo } from "@/lib/sanitizacao";
+import { THEME_OPTIONS } from "@/lib/theme";
 
 export const TRANSACTION_TYPES = [
   "BUY",
@@ -10,8 +13,80 @@ export const TRANSACTION_TYPES = [
   "FEE",
 ] as const;
 
+/** Ids vindos do browser: só UUIDs chegam à base de dados (guid = qualquer versão, como o Postgres). */
+export const idSchema = z.guid({ error: "Identificador inválido." });
+
+/** Primeiro ano aceite — antes disto é quase de certeza um erro de digitação. */
+const ANO_MINIMO = 1970;
+
+/**
+ * "yyyy-MM-dd" de um dia que existe mesmo, entre 1970 e amanhã. Antes
+ * aceitava qualquer texto: uma data impossível rebentava a action e um ano
+ * trocado (2062) desaparecia dos totais sem explicação. "Amanhã" e não
+ * "hoje": o servidor corre em UTC, e à meia-noite em Portugal o dia do
+ * browser já pode ser o seguinte.
+ */
+export const dataSchema = z
+  .string({ error: "Indica uma data." })
+  .min(1, "Indica uma data.")
+  .regex(/^\d{4}-\d{2}-\d{2}$/, { error: "Indica uma data válida.", abort: true })
+  .refine(
+    (texto) => {
+      const data = new Date(`${texto}T00:00:00Z`);
+      return !Number.isNaN(data.getTime()) && data.toISOString().slice(0, 10) === texto;
+    },
+    { error: "Esta data não existe.", abort: true }
+  )
+  .refine((texto) => Number(texto.slice(0, 4)) >= ANO_MINIMO, { error: "Data demasiado antiga." })
+  .refine((texto) => texto <= new Date(Date.now() + 86_400_000).toISOString().slice(0, 10), {
+    error: "A data não pode ser no futuro.",
+  });
+
+const VALOR_MAXIMO = 1_000_000_000;
+
+function decimal(mensagem: string) {
+  return z.preprocess(
+    (v) => (typeof v === "string" ? lerDecimal(v) : v),
+    z.number({ error: mensagem }).max(VALOR_MAXIMO, "Valor demasiado alto.")
+  );
+}
+
+/** Montante em dinheiro: arredondado ao cêntimo. */
+function montante(mensagem: string) {
+  return decimal(mensagem).transform((v) => Math.round(v * 100) / 100);
+}
+
+/** Campo numérico opcional: vazio ou zero = não se aplica. */
+function decimalOpcional(mensagem: string, negativo: string) {
+  return z.preprocess(
+    (v) => (v === undefined || v === null || (typeof v === "string" && v.trim() === "") ? 0 : v),
+    decimal(mensagem)
+      .refine((v) => v >= 0, { error: negativo })
+      .transform((v) => (v === 0 ? null : v))
+  );
+}
+
+const notas = (maximo: number, limpar: (v: unknown) => unknown) =>
+  z
+    .preprocess((v) => limpar(v ?? ""), z.string().max(maximo, `Máximo de ${maximo} caracteres nas notas.`))
+    .transform((v) => (v.length > 0 ? v : undefined));
+
+// z.email() e não z.string().email() (obsoleto no zod 4); o "Indica o
+// email." vem antes, para um campo vazio dar a mensagem certa.
+const emailSchema = z.string().trim().min(1, { error: "Indica o email.", abort: true }).pipe(z.email({ error: "Email inválido." }));
+
+const nomePessoa = z.preprocess(limparTexto, z.string({ error: "Indica o nome." }).min(2, "Nome demasiado curto.").max(80));
+
+export const themeSchema = z.object({
+  theme: z.enum(THEME_OPTIONS.map((t) => t.id) as [string, ...string[]], { error: "Cor inválida." }),
+});
+
+export const colorSchemeSchema = z.object({
+  colorScheme: z.enum(COLOR_SCHEME_OPTIONS.map((o) => o.id) as [string, ...string[]], { error: "Modo inválido." }),
+});
+
 export const loginSchema = z.object({
-  email: z.string().trim().min(1, "Indica o email.").email("Email inválido."),
+  email: emailSchema,
   password: z.string().min(1, "Indica a password."),
 });
 
@@ -30,8 +105,8 @@ export const passwordSchema = z
   .regex(/[0-9]/, "Deve incluir pelo menos um número.");
 
 export const userSchema = z.object({
-  name: z.string().trim().min(2, "Nome demasiado curto.").max(80),
-  email: z.string().trim().min(1, "Indica o email.").email("Email inválido."),
+  name: nomePessoa,
+  email: emailSchema,
   password: passwordSchema,
 });
 
@@ -57,19 +132,19 @@ export const ASSET_PURPOSES = ["emergency_fund", "savings"] as const;
 
 export const assetSchema = z
   .object({
-    name: z.string().trim().min(1, "Indica um nome.").max(120),
-    category: z.string().trim().min(1, "Indica uma categoria.").max(60),
+    name: z.preprocess(limparTexto, z.string({ error: "Indica um nome." }).min(1, "Indica um nome.").max(120, "Nome demasiado longo.")),
+    category: z.preprocess(
+      limparTexto,
+      z.string({ error: "Indica uma categoria." }).min(1, "Indica uma categoria.").max(60, "Categoria demasiado longa.")
+    ),
     currency: z
       .string()
       .trim()
-      .min(3, "Código de moeda inválido (ex: EUR).")
-      .max(3, "Código de moeda inválido (ex: EUR).")
-      .transform((v) => v.toUpperCase()),
-    notes: z
-      .string()
-      .max(500)
-      .optional()
-      .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
+      .transform((v) => v.toUpperCase())
+      // três letras, não só três caracteres: "12€" passava e depois
+      // rebentava todas as páginas (Intl.NumberFormat lança RangeError)
+      .refine((v) => /^[A-Z]{3}$/.test(v), { error: "Código de moeda inválido (ex: EUR)." }),
+    notes: notas(500, limparTextoLongo),
     priceProvider: z
       .string()
       .optional()
@@ -102,41 +177,20 @@ export const assetSchema = z
     path: ["priceSymbol"],
   });
 
-export const transactionSchema = z
-  .object({
-    assetId: z.string().min(1, "Escolhe um ativo."),
-    type: z.enum(TRANSACTION_TYPES, { error: "Tipo de movimento inválido." }),
-    date: z.string().min(1, "Indica uma data."),
-    quantity: z.coerce
-      .number({ error: "Quantidade inválida." })
-      .optional()
-      .nullable(),
-    unitPrice: z.coerce
-      .number({ error: "Preço unitário inválido." })
-      .optional()
-      .nullable(),
-    amount: z.coerce
-      .number({ error: "Indica um valor válido." })
-      .positive("O valor tem de ser maior que zero."),
-    notes: z
-      .string()
-      .max(300)
-      .optional()
-      .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
-  })
-  .transform((data) => ({
-    ...data,
-    quantity: data.quantity ?? null,
-    unitPrice: data.unitPrice ?? null,
-  }));
+export const transactionSchema = z.object({
+  assetId: z.guid({ error: "Escolhe um ativo." }),
+  type: z.enum(TRANSACTION_TYPES, { error: "Tipo de movimento inválido." }),
+  date: dataSchema,
+  quantity: decimalOpcional("Quantidade inválida.", "A quantidade não pode ser negativa."),
+  unitPrice: decimalOpcional("Preço unitário inválido.", "O preço não pode ser negativo."),
+  // depois de arredondar: 0,001 € passava como positivo e a BD recusava 0
+  amount: montante("Indica um valor válido.").refine((v) => v > 0, { error: "O valor tem de ser maior que zero." }),
+  notes: notas(300, limparTexto),
+});
 
 export const valuationSchema = z.object({
-  assetId: z.string().min(1, "Escolhe um ativo."),
-  date: z.string().min(1, "Indica uma data."),
-  value: z.coerce.number({ error: "Indica um valor válido." }).min(0, "O valor não pode ser negativo."),
-  notes: z
-    .string()
-    .max(300)
-    .optional()
-    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
+  assetId: z.guid({ error: "Escolhe um ativo." }),
+  date: dataSchema,
+  value: montante("Indica um valor válido.").refine((v) => v >= 0, { error: "O valor não pode ser negativo." }),
+  notes: notas(300, limparTexto),
 });

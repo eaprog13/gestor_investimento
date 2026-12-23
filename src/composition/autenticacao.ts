@@ -20,7 +20,8 @@ export function criarAutenticacao(armazem: ArmazemCookies): FornecedorAutenticac
   }
 
   return new FornecedorAutenticacaoSupabase(url, chaveAnon, {
-    ler: (nome) => armazem.ler(nome),
+    lerTodos: () => armazem.lerTodos(),
     escrever: (nome, valor, opcoes) => armazem.escrever(nome, valor, comSegurancaReforcada(opcoes)),
+    cabecalhos: (cabecalhos) => armazem.cabecalhos?.(cabecalhos),
   });
 }

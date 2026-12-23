@@ -5,6 +5,9 @@ export type Profile = {
   id: string;
   email: string;
   name: string;
+  /** Cor de destaque e modo claro/escuro — "" enquanto não houver escolha (ver lib/theme.ts, lib/colorScheme.ts). */
+  theme: string;
+  colorScheme: string;
   createdAt: Date;
 };
 

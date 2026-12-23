@@ -14,10 +14,10 @@ import {
 import type { TimeSeriesPoint } from "@/lib/calculations";
 import { formatCurrency, formatDate } from "@/lib/format";
 
-function compactCurrency(value: number) {
+function compactCurrency(value: number, currency: string) {
   return new Intl.NumberFormat("pt-PT", {
     style: "currency",
-    currency: "EUR",
+    currency,
     notation: "compact",
     maximumFractionDigits: 1,
   }).format(value);
@@ -27,7 +27,9 @@ function ChartTooltip({
   active,
   payload,
   label,
+  currency,
 }: {
+  currency: string;
   active?: boolean;
   payload?: { value: number; name: string; color: string }[];
   label?: string;
@@ -39,14 +41,14 @@ function ChartTooltip({
       {payload.map((entry) => (
         <p key={entry.name} className="flex items-center gap-2 text-[var(--text-secondary)]">
           <span className="inline-block size-2 rounded-full" style={{ backgroundColor: entry.color }} />
-          {entry.name}: {formatCurrency(entry.value)}
+          {entry.name}: {formatCurrency(entry.value, currency)}
         </p>
       ))}
     </div>
   );
 }
 
-export function PortfolioValueChart({ data }: { data: TimeSeriesPoint[] }) {
+export function PortfolioValueChart({ data, currency = "EUR" }: { data: TimeSeriesPoint[]; currency?: string }) {
   if (data.length < 2) {
     return (
       <p className="flex h-full min-h-[260px] items-center justify-center text-sm text-[var(--text-muted)]">
@@ -69,13 +71,13 @@ export function PortfolioValueChart({ data }: { data: TimeSeriesPoint[] }) {
             minTickGap={32}
           />
           <YAxis
-            tickFormatter={compactCurrency}
+            tickFormatter={(value: number) => compactCurrency(value, currency)}
             tick={{ fill: "var(--text-muted)", fontSize: 12 }}
             axisLine={false}
             tickLine={false}
             width={64}
           />
-          <Tooltip content={<ChartTooltip />} cursor={{ stroke: "var(--gridline)" }} />
+          <Tooltip content={<ChartTooltip currency={currency} />} cursor={{ stroke: "var(--gridline)" }} />
           <Legend
             wrapperStyle={{ fontSize: 13, color: "var(--text-secondary)" }}
             formatter={(value: string) => (
@@ -86,9 +88,9 @@ export function PortfolioValueChart({ data }: { data: TimeSeriesPoint[] }) {
             type="monotone"
             dataKey="value"
             name="Valor do portefólio"
-            stroke="var(--series-1)"
+            stroke="var(--accent)"
             strokeWidth={2}
-            fill="var(--series-1)"
+            fill="var(--accent)"
             fillOpacity={0.1}
             dot={false}
             activeDot={{ r: 4, stroke: "var(--surface)", strokeWidth: 2 }}

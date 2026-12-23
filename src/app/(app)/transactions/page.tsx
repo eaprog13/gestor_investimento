@@ -3,8 +3,8 @@ import { redirect } from "next/navigation";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { getTransactions, getAssetOptions } from "@/lib/data";
 import { formatCurrency, formatDate, formatTransactionType } from "@/lib/format";
-import { TRANSACTION_TYPES } from "@/lib/validation";
-import type { TransactionType } from "@/core/types";
+import { TX_META } from "@/lib/calculations";
+import { TRANSACTION_TYPES, type TransactionType } from "@/core/types";
 
 export const dynamic = "force-dynamic";
 
@@ -77,7 +77,15 @@ export default async function TransactionsPage({
   // lista): salta para a última que existe, em vez de uma tabela vazia.
   if (pagina > totalPaginas) redirect(urlPagina(params, totalPaginas));
 
-  const total = transactions.reduce((sum, tx) => sum + tx.amount, 0);
+  // Entradas e saídas à parte: somar tudo misturava compras com vendas e
+  // dividendos. Por moeda, porque não há câmbio.
+  const somas = new Map<string, { investido: number; recebido: number }>();
+  for (const tx of transactions) {
+    const soma = somas.get(tx.asset.currency) ?? { investido: 0, recebido: 0 };
+    if (TX_META[tx.type].costBasis === 1) soma.investido += tx.amount;
+    else soma.recebido += tx.amount;
+    somas.set(tx.asset.currency, soma);
+  }
   const temFiltros = FILTROS.some((chave) => Boolean(params[chave]));
 
   return (
@@ -86,7 +94,7 @@ export default async function TransactionsPage({
         <h1 className="text-lg font-semibold text-[var(--text-primary)]">Livro-razão</h1>
         <Link
           href="/transactions/new"
-          className="inline-flex items-center gap-1.5 rounded-md bg-[var(--series-1)] px-3.5 py-2 text-sm font-medium text-white hover:opacity-90"
+          className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--accent-foreground)] hover:opacity-90"
         >
           <Plus size={16} aria-hidden />
           Novo movimento
@@ -95,7 +103,7 @@ export default async function TransactionsPage({
 
       <form
         method="GET"
-        className="flex flex-wrap items-end gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4"
+        className="flex flex-wrap items-end gap-3 animate-entrada rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4"
       >
         <div className="flex flex-col gap-1">
           <label htmlFor="f-asset" className="text-xs text-[var(--text-muted)]">
@@ -176,13 +184,13 @@ export default async function TransactionsPage({
           Filtrar
         </button>
         {temFiltros ? (
-          <Link href="/transactions" className="text-sm text-[var(--series-1)] hover:underline">
+          <Link href="/transactions" className="text-sm text-[var(--accent)] hover:underline">
             Limpar
           </Link>
         ) : null}
       </form>
 
-      <div className="overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+      <div className="overflow-x-auto animate-entrada rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-[var(--border)] text-left text-[var(--text-muted)]">
@@ -195,7 +203,7 @@ export default async function TransactionsPage({
           </thead>
           <tbody className="tabular-nums">
             {transactions.map((tx) => (
-              <tr key={tx.id} className="border-b border-[var(--border)] last:border-0">
+              <tr key={tx.id} className="border-b border-[var(--border)] transition-colors last:border-0 hover:bg-[var(--surface-hover)]">
                 <td className="px-4 py-2.5 whitespace-nowrap text-[var(--text-secondary)]">{formatDate(tx.date)}</td>
                 <td className="px-4 py-2.5">
                   <Link href={`/assets/${tx.asset.id}`} className="text-[var(--text-primary)] hover:underline">
@@ -228,8 +236,13 @@ export default async function TransactionsPage({
                     ? `Total desta página (${transactions.length} de ${totalMovimentos})`
                     : `Total (${transactions.length})`}
                 </td>
-                <td className="px-4 py-2.5 text-right tabular-nums">{formatCurrency(total)}</td>
-                <td />
+                <td colSpan={2} className="px-4 py-2.5 text-right tabular-nums">
+                  {[...somas].map(([moeda, soma]) => (
+                    <span key={moeda} className="block whitespace-nowrap">
+                      Investido {formatCurrency(soma.investido, moeda)} · Recebido {formatCurrency(soma.recebido, moeda)}
+                    </span>
+                  ))}
+                </td>
               </tr>
             </tfoot>
           ) : null}

@@ -3,10 +3,25 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { RepositorioPerfil } from "@/core/ports/repositories";
 import type { Profile } from "@/core/types";
 
-type LinhaPerfil = { id: string; email: string; name: string; created_at: string };
+type LinhaPerfil = {
+  id: string;
+  email: string;
+  name: string;
+  // opcionais: só existem depois de correr o schema.sql atualizado
+  theme?: string | null;
+  color_scheme?: string | null;
+  created_at: string;
+};
 
 function paraPerfil(linha: LinhaPerfil): Profile {
-  return { id: linha.id, email: linha.email, name: linha.name, createdAt: new Date(linha.created_at) };
+  return {
+    id: linha.id,
+    email: linha.email,
+    name: linha.name,
+    theme: linha.theme ?? "",
+    colorScheme: linha.color_scheme ?? "",
+    createdAt: new Date(linha.created_at),
+  };
 }
 
 export class RepositorioPerfilSupabase implements RepositorioPerfil {
@@ -38,6 +53,20 @@ export class RepositorioPerfilSupabase implements RepositorioPerfil {
       .select("*")
       .single();
     if (error || !data) throw new Error(`[profiles.atualizar] ${error?.message}`);
+    return paraPerfil(data);
+  }
+
+  async atualizarAparencia(id: string, dados: { theme?: string; colorScheme?: string }): Promise<Profile> {
+    const { data, error } = await this.bd
+      .from("profiles")
+      .update({
+        ...(dados.theme !== undefined && { theme: dados.theme }),
+        ...(dados.colorScheme !== undefined && { color_scheme: dados.colorScheme }),
+      })
+      .eq("id", id)
+      .select("*")
+      .single();
+    if (error || !data) throw new Error(`[profiles.atualizarAparencia] ${error?.message}`);
     return paraPerfil(data);
   }
 }

@@ -18,6 +18,11 @@ function contentorFalso(perfisIniciais: Profile[] = []) {
         perfil.name = dados.name;
         return perfil;
       },
+      atualizarAparencia: async (id, dados) => {
+        const perfil = perfis.find((p) => p.id === id);
+        if (!perfil) throw new Error("Perfil não encontrado.");
+        return Object.assign(perfil, dados);
+      },
     },
     identidade: {
       atualizarNome: async (id, name) => {
@@ -38,7 +43,7 @@ function contentorFalso(perfisIniciais: Profile[] = []) {
 
 describe("atualizarUtilizador", () => {
   it("atualiza o nome em profiles e em user_metadata (identidade)", async () => {
-    const existente: Profile = { id: "id-1", email: "ana@x.com", name: "Ana", createdAt: new Date() };
+    const existente: Profile = { id: "id-1", email: "ana@x.com", name: "Ana", theme: "", colorScheme: "", createdAt: new Date() };
     const { dependencias, nomesAtualizadosNaIdentidade } = contentorFalso([existente]);
 
     const perfil = await atualizarUtilizador(dependencias, "id-1", { name: "Ana Maria" });

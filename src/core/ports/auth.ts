@@ -32,8 +32,16 @@ export type OpcoesCookie = {
 
 /** Onde o fornecedor lê e escreve a sessão: os cookies do pedido/resposta atual. */
 export type ArmazemCookies = {
-  ler(nome: string): string | undefined;
+  /** Todos os cookies do pedido (a sessão pode vir partida em vários). */
+  lerTodos(): { nome: string; valor: string }[];
   escrever(nome: string, valor: string, opcoes: OpcoesCookie): void;
+  /**
+   * Cabeçalhos que o fornecedor pede para a resposta que escreve cookies de
+   * sessão (anti-cache: uma CDN nunca pode guardar a sessão de alguém e
+   * servi-la a outra pessoa). Opcional: só quem pode mexer nos cabeçalhos
+   * da resposta (o proxy) os aplica.
+   */
+  cabecalhos?(cabecalhos: Record<string, string>): void;
 };
 
 /**

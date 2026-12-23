@@ -26,8 +26,9 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
       currency: asset.currency,
       transactions: asset.transactions,
       snapshots: asset.valuations,
+      livePrice: asset.livePrice,
     },
-  ]);
+  ], new Date());
 
   return (
     <div className="flex flex-col gap-6">
@@ -47,7 +48,7 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
       </div>
 
       {asset.priceProvider && asset.livePrice === null ? (
-        <div className="rounded-xl border border-[var(--delta-bad)]/30 bg-[var(--delta-bad)]/10 px-4 py-3 text-sm text-[var(--text-primary)]">
+        <div className="rounded-2xl border border-[var(--delta-bad)]/30 bg-[var(--delta-bad)]/10 px-4 py-3 text-sm text-[var(--text-primary)]">
           <span className="font-medium">
             Cotação automática ligada ({formatPriceProvider(asset.priceProvider)}) mas sem resposta ainda.
           </span>{" "}
@@ -63,42 +64,49 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
       ) : null}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <KpiCard label="Investido" value={asset.financials.netInvested} currency={asset.currency} />
+        <KpiCard label="Investido" value={asset.financials.costBasis} currency={asset.currency} context="Custo do que ainda deténs" />
         <KpiCard
           label="Valor atual"
-          value={asset.financials.currentValue ?? 0}
+          value={asset.financials.currentValue}
           currency={asset.currency}
+          atraso={60}
           context={
             asset.financials.currentValueSource === "live"
               ? `Cotação ao vivo · ${formatPriceProvider(asset.priceProvider ?? "")}${
                   asset.livePrice !== null ? ` · ${formatCurrency(asset.livePrice, asset.currency)}/un.` : ""
                 }`
               : asset.financials.currentValueSource === "manual"
-                ? "Última valorização manual"
-                : undefined
+                ? "Última valorização manual, mais os movimentos desde então"
+                : "Sem cotação nem valorização"
           }
         />
         <KpiCard
-          label="P/L não realizada"
-          value={asset.financials.unrealizedPL ?? 0}
+          label="Ganho em aberto"
+          value={asset.financials.unrealizedPL}
           currency={asset.currency}
-          deltaAmount={asset.financials.unrealizedPL}
+          signed
           deltaPercent={asset.financials.unrealizedPLPercent}
+          context={
+            Math.abs(asset.financials.realizedPL) >= 0.01
+              ? `Já fechado em vendas: ${formatCurrency(asset.financials.realizedPL, asset.currency)}`
+              : undefined
+          }
+          atraso={120}
         />
       </div>
 
-      <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+      <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
         <h2 className="mb-4 text-sm font-semibold text-[var(--text-primary)]">Evolução do valor</h2>
-        <PortfolioValueChart data={timeSeries} />
+        <PortfolioValueChart data={timeSeries} currency={asset.currency} />
       </section>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+        <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
           <h2 className="mb-4 text-sm font-semibold text-[var(--text-primary)]">Nova transação</h2>
           <TransactionForm action={createTransaction} submitLabel="Adicionar transação" fixedAssetId={asset.id} />
         </section>
         {asset.priceProvider ? (
-          <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+          <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
             <h2 className="mb-2 text-sm font-semibold text-[var(--text-primary)]">Valorização</h2>
             <p className="text-sm text-[var(--text-secondary)]">
               Este ativo tem cotação automática ligada ({formatPriceProvider(asset.priceProvider)}) — o valor atual e
@@ -107,14 +115,14 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
             </p>
           </section>
         ) : (
-          <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+          <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
             <h2 className="mb-4 text-sm font-semibold text-[var(--text-primary)]">Nova valorização</h2>
             <ValuationForm action={createValuation} fixedAssetId={asset.id} />
           </section>
         )}
       </div>
 
-      <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+      <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
         <h2 className="mb-4 text-sm font-semibold text-[var(--text-primary)]">Transações</h2>
         {asset.transactions.length === 0 ? (
           <p className="text-sm text-[var(--text-muted)]">Ainda não há transações.</p>
@@ -134,7 +142,7 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
               </thead>
               <tbody className="tabular-nums">
                 {asset.transactions.map((tx) => (
-                  <tr key={tx.id} className="border-b border-[var(--border)] last:border-0">
+                  <tr key={tx.id} className="border-b border-[var(--border)] transition-colors last:border-0 hover:bg-[var(--surface-hover)]">
                     <td className="py-2.5 pr-4 whitespace-nowrap text-[var(--text-secondary)]">{formatDate(tx.date)}</td>
                     <td className="py-2.5 pr-4 text-[var(--text-primary)]">{formatTransactionType(tx.type)}</td>
                     <td className="py-2.5 pr-4 text-right text-[var(--text-secondary)]">{tx.quantity ?? "—"}</td>
@@ -149,7 +157,7 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
                       <div className="flex justify-end gap-2">
                         <Link
                           href={`/transactions/${tx.id}/edit`}
-                          className="text-xs text-[var(--series-1)] hover:underline"
+                          className="text-xs text-[var(--accent)] hover:underline"
                         >
                           Editar
                         </Link>
@@ -168,7 +176,7 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
         )}
       </section>
 
-      <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+      <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
         <h2 className="mb-4 text-sm font-semibold text-[var(--text-primary)]">Histórico de valorizações</h2>
         {asset.valuations.length === 0 ? (
           <p className="text-sm text-[var(--text-muted)]">Ainda não há valorizações.</p>
@@ -191,7 +199,7 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
       {asset.financials.totalReturnPercent !== null ? (
         <p className="text-xs text-[var(--text-muted)]">
           Retorno total desde o início: {formatPercent(asset.financials.totalReturnPercent)} (inclui{" "}
-          {formatCurrency(asset.financials.incomeReceived, asset.currency)} de rendimento recebido)
+          {formatCurrency(asset.financials.incomeReceived, asset.currency)} de rendimento recebido e o ganho já fechado)
         </p>
       ) : null}
     </div>

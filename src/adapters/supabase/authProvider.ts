@@ -34,9 +34,13 @@ export class FornecedorAutenticacaoSupabase implements FornecedorAutenticacao {
   ) {
     this.cliente = createServerClient(url, chaveAnon, {
       cookies: {
-        get: (nome) => cookies.ler(nome),
-        set: (nome, valor, opcoes) => cookies.escrever(nome, valor, opcoes),
-        remove: (nome, opcoes) => cookies.escrever(nome, "", opcoes),
+        // getAll/setAll: a API atual do @supabase/ssr (get/set/remove está
+        // obsoleta e lidava mal com a sessão partida em vários cookies).
+        getAll: () => cookies.lerTodos().map(({ nome, valor }) => ({ name: nome, value: valor })),
+        setAll: (cookiesAEscrever, cabecalhos) => {
+          for (const { name, value, options } of cookiesAEscrever) cookies.escrever(name, value, options);
+          if (cabecalhos && Object.keys(cabecalhos).length > 0) cookies.cabecalhos?.(cabecalhos);
+        },
       },
     });
   }

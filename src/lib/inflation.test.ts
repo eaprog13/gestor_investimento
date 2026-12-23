@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  indiceMedioInvestido,
   calcularPoderDeCompra,
   estimarErosaoPeriodica,
   indiceNaData,
@@ -136,5 +137,26 @@ describe("estimarErosaoPeriodica", () => {
     const erosaoDiaValorDobrado = estimarErosaoPeriodica(2000, 0.03, "day");
     expect(erosaoDia).toBeGreaterThan(0);
     expect(erosaoDiaValorDobrado).toBeCloseTo(erosaoDia * 2);
+  });
+});
+
+describe("indiceMedioInvestido", () => {
+  const serie = [
+    { date: new Date("2020-01-01"), index: 100 },
+    { date: new Date("2025-01-01"), index: 125 },
+  ];
+
+  it("equivale a atualizar cada entrada desde a sua data", () => {
+    const entradas = [
+      { date: new Date("2020-06-01"), amount: 1000 },
+      { date: new Date("2025-06-01"), amount: 1000 },
+    ];
+    // em euros de 2025: 1000 × 1,25 + 1000 = 2250
+    expect(2000 * (125 / indiceMedioInvestido(serie, entradas)!)).toBeCloseTo(2250, 8);
+  });
+
+  it("null sem entradas ou antes do início da série", () => {
+    expect(indiceMedioInvestido(serie, [])).toBeNull();
+    expect(indiceMedioInvestido(serie, [{ date: new Date("2010-01-01"), amount: 1 }])).toBeNull();
   });
 });

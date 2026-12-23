@@ -9,3 +9,12 @@ export async function atualizarUtilizador(dependencias: Dependencias, id: string
   await dependencias.identidade.atualizarNome(id, dados.name);
   return perfil;
 }
+
+/** Preferência pessoal: quem chama passa sempre o id da própria sessão. */
+export async function atualizarAparencia(
+  dependencias: Dependencias,
+  id: string,
+  dados: { theme?: string; colorScheme?: string }
+) {
+  return dependencias.perfis.atualizarAparencia(id, dados);
+}

@@ -30,18 +30,33 @@
   --delta-bad: #d03b3b;
   --status-warning: #fab219;
 
+  /* cor de destaque: a do tema escolhido sobrepõe-se em (app)/layout.tsx.
+   * Separada de --series-1 para os gráficos não mudarem de cor com o tema */
+  --accent: #2a78d6;
+  --surface-muted: #f0f0ec;
+  --surface-hover: #eeeeea;
+  --accent-foreground: #ffffff;
+
   --foreground: var(--text-primary);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-foreground-muted: var(--text-secondary);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-surface-hover: var(--surface-hover);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-danger: var(--delta-bad);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root {
     color-scheme: dark;
     --background: #0d0d0d;
     --surface: #1a1a19;
@@ -64,21 +79,55 @@
 
     --delta-good: #0ca30c;
     --delta-bad: #e66767;
+
+    --accent: #3987e5;
+    --surface-muted: #262625;
+    --surface-hover: #2a2a28;
+    --accent-foreground: #0b0b0b;
   }
 }
 
-:root[data-theme="dark"] {
+/* Modo explícito (ver /preferencias): "data-mode" fica no contentor da app
+ * ((app)/layout.tsx), que passa a ter os seus próprios valores em vez de
+ * herdar os de :root. --foreground repete-se porque uma variável com var()
+ * resolve-se onde é declarada — herdada, trazia a cor do outro modo. */
+div[data-mode="light"] {
+  color-scheme: light;
+  --background: #f9f9f7;
+  --surface: #fcfcfb;
+  --surface-raised: #ffffff;
+  --border: rgba(11, 11, 11, 0.1);
+  --gridline: #e1e0d9;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #898781;
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-5: #e87ba4;
+  --series-6: #008300;
+  --series-7: #4a3aa7;
+  --series-8: #e34948;
+  --delta-good: #006300;
+  --delta-bad: #d03b3b;
+  --status-warning: #fab219;
+  --surface-muted: #f0f0ec;
+  --surface-hover: #eeeeea;
+  --accent-foreground: #ffffff;
+  --foreground: var(--text-primary);
+}
+
+div[data-mode="dark"] {
   color-scheme: dark;
   --background: #0d0d0d;
   --surface: #1a1a19;
   --surface-raised: #202020;
   --border: rgba(255, 255, 255, 0.1);
   --gridline: #2c2c2a;
-
   --text-primary: #ffffff;
   --text-secondary: #c3c2b7;
   --text-muted: #898781;
-
   --series-1: #3987e5;
   --series-2: #d95926;
   --series-3: #199e70;
@@ -87,9 +136,12 @@
   --series-6: #008300;
   --series-7: #9085e9;
   --series-8: #e66767;
-
   --delta-good: #0ca30c;
   --delta-bad: #e66767;
+  --surface-muted: #262625;
+  --surface-hover: #2a2a28;
+  --accent-foreground: #0b0b0b;
+  --foreground: var(--text-primary);
 }
 
 /* O Tailwind v4 deixou de pôr "cursor: pointer" nos botões (o preflight usa
@@ -140,13 +192,16 @@ body {
   }
 }
 
+/* "backwards" e não "both" nas animações de entrada: "both" deixava a
+ * animação a segurar o transform final para sempre — e uma animação CSS
+ * ganha ao estilo inline, por isso a mola do toque (Motion, Pressable)
+ * deixava de se ver em tudo o que tinha entrado com animação. */
 @utility animate-entrada {
-  animation: entrada 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: entrada 0.35s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
-/* Barra horizontal a "crescer" da esquerda — para usos futuros em gráficos
- * de barras próprios (os do Recharts já têm animação nativa). Mesma
- * política: transform (scaleX), one-shot, GPU. */
+/* Barra horizontal a "crescer" da esquerda. Mesma política: transform
+ * (scale), one-shot, GPU. */
 @keyframes crescer-barra {
   from {
     transform: scaleX(0);
@@ -159,16 +214,316 @@ body {
 }
 
 @utility barra-cresce {
-  animation: crescer-barra 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: crescer-barra 0.6s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+/* Logótipo: entra a rodar sobre si mesmo, em 3D (o "perspective" está no
+ * elemento pai, ver Logo.tsx). Só à entrada — o menu não remonta entre páginas. */
+@keyframes moeda-flip {
+  from {
+    opacity: 0;
+    transform: rotateY(180deg);
+  }
+  to {
+    opacity: 1;
+    transform: rotateY(0deg);
+  }
+}
+
+@utility animate-moeda {
+  animation: moeda-flip 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+}
+
+/* "Selo": ícone de destaque a aparecer com um leve ressalto. */
+@keyframes selo-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@utility animate-selo {
+  animation: selo-pop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+}
+
+/* Aviso (toast) no fundo do ecrã — sobe com um ligeiro ressalto e sai a
+ * desvanecer; a linha fina por baixo encolhe durante o tempo em que fica
+ * visível, para se perceber quanto tempo ainda há para carregar em "Anular". */
+@keyframes toast-entrada {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toast-saida {
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+
+@keyframes toast-tempo {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@utility animate-toast {
+  animation: toast-entrada 0.35s cubic-bezier(0.34, 1.4, 0.64, 1) both;
+}
+
+@utility animate-toast-saida {
+  animation: toast-saida 0.18s ease-in both;
+}
+
+@utility toast-tempo {
+  transform-origin: left;
+  animation: toast-tempo linear both;
+}
+
+/* Esqueleto de carregamento (loading.tsx): um brilho que passa da esquerda
+ * para a direita. É a única animação em ciclo, e só existe enquanto a
+ * página carrega. */
+@keyframes brilho {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@utility esqueleto {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--surface-muted);
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, color-mix(in oklch, var(--surface) 55%, transparent), transparent);
+    animation: brilho 1.4s ease-in-out infinite;
+  }
+}
+
+/* Cartões em que se toca. No computador (só onde há rato — num ecrã tátil o
+ * hover ficava "preso" depois do toque): ganham sombra e o contorno passa à
+ * cor de destaque. A subida de 2px e o toque (mola + onda) vêm do Motion
+ * (Pressable com "lift") — um transform em CSS aqui seria anulado pelo
+ * transform inline que o Motion escreve depois do primeiro toque. */
+@utility cartao-vivo {
+  transition:
+    box-shadow 0.25s ease,
+    border-color 0.2s ease;
+  @media (hover: hover) {
+    &:hover {
+      border-color: color-mix(in oklch, var(--accent) 55%, var(--border));
+      box-shadow: 0 10px 24px -14px color-mix(in oklch, var(--accent) 45%, transparent);
+    }
+  }
+}
+
+/* Linha das sparklines a desenhar-se (pathLength=1 no SVG). */
+@keyframes desenhar {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@utility linha-desenha {
+  stroke-dasharray: 1;
+  animation: desenhar 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.2s backwards;
+}
+
+/* Onda do toque (Ripple.tsx): nasce no ponto tocado e espalha-se até cobrir
+ * o elemento, a desvanecer. Cor = a do texto do elemento, bem diluída. */
+@keyframes onda {
+  from {
+    transform: translate(-50%, -50%) scale(0);
+    opacity: 0.22;
+  }
+  to {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+  }
+}
+
+.onda {
+  position: absolute;
+  border-radius: 9999px;
+  background: currentColor;
+  pointer-events: none;
+  animation: onda 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* ── O portefólio em revista (PortfolioStory.tsx) ──────────────────────────────────
+ * Manchas de cor desfocadas que derivam devagar ao fundo do cartão e dos
+ * ecrãs. São a única coisa que se mexe sozinha; para quem pede menos
+ * movimento, ficam paradas. */
+@keyframes deriva-1 {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(12%, 10%) scale(1.15); }
+}
+@keyframes deriva-2 {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(-14%, 8%) scale(0.9); }
+}
+@keyframes deriva-3 {
+  0%, 100% { transform: translate(0, 0) scale(1.05); }
+  50% { transform: translate(8%, -12%) scale(1.2); }
+}
+.mancha-1 { animation: deriva-1 14s ease-in-out infinite; }
+.mancha-2 { animation: deriva-2 17s ease-in-out infinite; }
+.mancha-3 { animation: deriva-3 20s ease-in-out infinite; }
+
+/* barra de progresso do ecrã atual: enche e, no fim, avança (onAnimationEnd) */
+@keyframes historia-progresso {
+  from { width: 0%; }
+  to { width: 100%; }
+}
+.historia-progresso { animation: historia-progresso linear forwards; }
+
+/* ── View Transitions (React <ViewTransition>, ver PageTransition.tsx) ───
+ * O browser tira uma "fotografia" do antes e do depois e anima entre as
+ * duas. Regras gerais: sair depressa (não compete com o que chega), entrar
+ * mais devagar, deslocamentos pequenos (8–24px). Sem suporte no browser, a
+ * app funciona igual — só não anima. */
+
+/* A página inteira (cabeçalho incluído) não faz o crossfade por omissão:
+ * só animam as partes com nome/classe abaixo. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+
+@keyframes vt-sai {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes vt-entra {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes vt-desliza-sai {
+  to {
+    opacity: 0;
+    transform: translateX(calc(var(--vt-desvio) * -1));
+  }
+}
+
+@keyframes vt-desliza-entra {
+  from {
+    opacity: 0;
+    transform: translateX(var(--vt-desvio));
+  }
+}
+
+@keyframes vt-desvanece {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes vt-aparece {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Páginas: link "sem direção" (ex.: "Ver tudo") — sobe ligeiramente */
+::view-transition-old(.pagina-sai) {
+  animation: 120ms ease-in both vt-sai;
+}
+::view-transition-new(.pagina-entra) {
+  animation: 300ms cubic-bezier(0.16, 1, 0.3, 1) 60ms both vt-entra;
+}
+
+/* Menu: separador à direita → a página nova vem da direita; à esquerda → da esquerda */
+::view-transition-old(.pagina-avanca),
+::view-transition-new(.pagina-avanca) {
+  --vt-desvio: 16px;
+}
+::view-transition-old(.pagina-recua),
+::view-transition-new(.pagina-recua) {
+  --vt-desvio: -16px;
+}
+::view-transition-old(.pagina-avanca),
+::view-transition-old(.pagina-recua) {
+  animation: 150ms ease-in both vt-desliza-sai;
+}
+::view-transition-new(.pagina-avanca),
+::view-transition-new(.pagina-recua) {
+  animation: 340ms cubic-bezier(0.16, 1, 0.3, 1) 70ms both vt-desliza-entra;
+}
+
+/* Esqueleto (loading.tsx) a dar lugar ao conteúdo */
+::view-transition-old(.esqueleto-sai) {
+  animation: 140ms ease-out both vt-desvanece;
+}
+
+/* Transições entre páginas e cartões: nada se mexe para quem pede menos movimento. */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+  .onda {
+    display: none;
+  }
+  .mancha-1,
+  .mancha-2,
+  .mancha-3 {
+    animation: none;
+  }
 }
 
 /* Quem pede menos movimento ao sistema operativo, não recebe animações. */
 @media (prefers-reduced-motion: reduce) {
   .animate-entrada,
-  .barra-cresce {
+  .barra-cresce,
+  .animate-moeda,
+  .animate-selo,
+  .animate-toast,
+  .animate-toast-saida,
+  .linha-desenha,
+  .esqueleto::after {
     animation: none;
   }
   * {
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Mudar a cor de destaque ou o modo claro/escuro (Preferências): crossfade
+ * da app inteira, em vez de as cores trocarem de repente. */
+::view-transition-old(.tema-troca) {
+  animation: 320ms ease-out both vt-desvanece;
+}
+/* a imagem nova fica por baixo, opaca; só a antiga desvanece por cima */
+::view-transition-new(.tema-troca) {
+  animation: none;
 }
